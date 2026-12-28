@@ -27,7 +27,7 @@ export type BinClip = { id: number; video_id: number; start: number; end: number
 export type Feedback = { id: number; clip_id: number; name: string; at: number | null; text: string; verdict: '' | 'yes' | 'no'; created: number }
 
 /** Whoever changes Kirinuki and lets others use it has to point this at their own source: LICENSE, section 13. */
-export const SOURCE = 'https://github.com/SevenStop/kirinuki'
+export const SOURCE = 'https://github.com/YABAI-INC/kirinuki'
 
 export class ApiError extends Error { constructor(public status: number, m: string) { super(m) } }
 

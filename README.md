@@ -11,7 +11,7 @@ It does not need a graphics card. On six processor cores, an hour of video can b
 
 > **Not ready to install yet.** The first release is still being prepared. Until it is out there is nothing to download below, and a copy built from the source cannot fetch the networks it searches with. The code is here to read and to follow.
 
-Download from [Releases](https://github.com/SevenStop/kirinuki/releases). Python and ffmpeg are included.
+Download from [Releases](https://github.com/YABAI-INC/kirinuki/releases). Python and ffmpeg are included.
 
 | System | File | Then |
 |---|---|---|

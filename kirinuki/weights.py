@@ -12,7 +12,7 @@ from . import config
 log = logging.getLogger("kirinuki")
 FOLDER = Path(os.environ.get("KIRINUKI_MODELS") or config.DATA / "models" / "v1")
 SHIPPED = config.ROOT / "models"  # packages that work without the internet bring the files along
-URL = os.environ.get("KIRINUKI_MODELS_URL", "https://github.com/SevenStop/kirinuki/releases/download/models-1").rstrip("/")
+URL = os.environ.get("KIRINUKI_MODELS_URL", "https://github.com/YABAI-INC/kirinuki/releases/download/models-1").rstrip("/")
 # What each part needs. An OpenVINO network is a pair of files, and the .xml is the one to open.
 PARTS = {"words": ["words.xml", "words.bin", "tokenizer.json"], "small-words": ["small-words.xml", "small-words.bin", "small-tokenizer.json"], "small": ["small.xml", "small.bin"],
          "large": ["large.safetensors"], "large-onnx": ["large.onnx"],

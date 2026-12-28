@@ -10,7 +10,7 @@ from . import auth, config, settings
 
 api = APIRouter(prefix="/api/admin/news")
 Admin = Depends(auth.admin)
-URL = "https://api.github.com/repos/SevenStop/kirinuki/releases?per_page=20"
+URL = "https://api.github.com/repos/YABAI-INC/kirinuki/releases?per_page=20"
 
 
 def _number(v):
@@ -40,7 +40,7 @@ def known(u=Admin):
     """What was found last. Versions installed since then no longer count."""
     n = settings.get("news")
     return dict(n, version=config.VERSION, daily=settings.get("updates"), newer=[x for x in n.get("newer", []) if _number(x["version"]) > _number(config.VERSION)],
-                page="https://github.com/SevenStop/kirinuki/releases")
+                page="https://github.com/YABAI-INC/kirinuki/releases")
 
 
 @api.post("")

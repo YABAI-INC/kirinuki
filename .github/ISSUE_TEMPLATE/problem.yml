@@ -1,0 +1,11 @@
+name: Something does not work
+description: Kirinuki does something wrong, or nothing at all
+body:
+  - type: textarea
+    attributes: {label: What happened, description: "What did you do, what did you expect, and what happened instead?"}
+    validations: {required: true}
+  - type: input
+    attributes: {label: Version and system, placeholder: "3.0.0, Windows 11, RTX 4060"}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: Log, description: "From Admin, Log. It can contain names of your files, so read it before you paste it.", render: text}

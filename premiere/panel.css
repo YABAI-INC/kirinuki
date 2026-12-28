@@ -1,0 +1,20 @@
+/* Premiere 2018 draws this with Chromium 57: grid-gap and not gap, no gap in flex rows, no aspect-ratio, no :is(). */
+* { box-sizing: border-box; border-radius: 0 } [hidden] { display: none !important }
+body { margin: 0; background: #1d1d1d; color: #ddd; font: 12px/1.45 "Segoe UI", -apple-system, sans-serif }
+header { display: flex; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid #000; background: #232323 }
+#state.on { color: #7fcf8f } #state.off { color: #ff8a75 }
+section { padding: 8px 10px 0 } #join { display: grid; grid-gap: 10px; padding-top: 14px } p { margin: 0 }
+button, input, select { font: inherit; color: inherit; background: #141414; border: 1px solid #3d3d3d; padding: 4px 8px; min-width: 0 }
+button { cursor: pointer; background: #2e2e2e } button:hover { background: #3a3a3a } button:disabled { opacity: .5; cursor: default }
+.main { background: #cf3f29; border-color: #cf3f29; color: #fff } .main:hover { background: #b33421 }
+:focus-visible { outline: 1px solid #ff7a62; outline-offset: 1px } input[type=checkbox] { accent-color: #cf3f29; margin: 0 }
+label { display: grid; grid-gap: 2px; color: #a5a5a5; min-width: 0 } .check { display: grid; grid-template-columns: auto 1fr; grid-gap: 6px; align-items: center; color: #ddd }
+nav { display: flex; border-bottom: 1px solid #000 } nav button { flex: 1; border: 0; border-bottom: 2px solid transparent; background: none; color: #a5a5a5; padding: 7px } nav [aria-pressed=true] { color: #fff; border-color: #cf3f29 }
+form { display: grid; grid-template-columns: 1fr auto; grid-gap: 4px; margin-bottom: 6px } .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); grid-gap: 8px } .row select { width: 100% } #bin { width: 100% }
+#code { font: 600 28px/1.2 Consolas, Menlo, monospace; letter-spacing: 3px; color: #fff }
+#said { color: #a5a5a5; margin: 8px 0; min-height: 17px } .bad { color: #ff8a75 !important }
+ol { list-style: none; margin: 0; padding: 0 } #hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-gap: 1px; padding-bottom: 12px }
+#hits li { min-width: 0; background: #262626; position: relative } #hits img { display: block; width: 100%; min-height: 60px; aspect-ratio: 16/9; object-fit: contain; background: #000 } #hits .strip img { aspect-ratio: auto }
+#hits li > div { padding: 5px 6px 6px; display: grid; grid-gap: 3px; min-width: 0 } #hits small { color: #a5a5a5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #hits .acts { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 4px } #hits .acts button { padding: 3px 4px } #hits .strip { grid-column: 1 / -1 }
+#done li { border-top: 1px solid #333; padding: 5px 0; word-wrap: break-word } #log p { padding: 10px 0; color: #a5a5a5 } #log .check { align-items: flex-start; margin-bottom: 8px }
+img:not([src]) { visibility: hidden }

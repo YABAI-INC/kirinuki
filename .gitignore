@@ -1,0 +1,123 @@
+# =========================
+# Generic .gitignore
+# =========================
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Runtime data
+*.pid
+*.seed
+*.pid.lock
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build artifacts
+dist/
+build/
+out/
+bin/
+obj/
+*.o
+*.a
+*.so
+*.dll
+*.exe
+*.class
+*.jar
+*.war
+*.ear
+
+# Compiled source
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Package directories
+node_modules/
+bower_components/
+vendor/
+
+# Dependency or package locks (optional — uncomment if you prefer)
+# package-lock.json
+# yarn.lock
+# pnpm-lock.yaml
+# Pipfile.lock
+# poetry.lock
+
+# Editor and IDE settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*.sublime-project
+*.sublime-workspace
+
+# Temporary or cache files
+*.tmp
+*.temp
+*.bak
+*.backup
+*.orig
+*.rej
+.cache/
+pytest_cache/
+coverage/
+.tox/
+.nox/
+.mypy_cache/
+.pytest_cache/
+.pyre/
+.pytype/
+__pypackages__/
+
+# CMake / Make
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+*.mk
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Jupyter Notebooks checkpoints
+.ipynb_checkpoints/
+
+# Test reports
+coverage.xml
+htmlcov/
+*.cover
+*.coverage
+*.lcov
+nosetests.xml
+junit.xml
+test-output/
+
+# Other
+stein/
+*.json
+!web/*.json
+!.mcp.json
+!kirinuki/weights.json
+!bench/labels.json
+.venv-amd/
+data/
+.node/
+web/dist/

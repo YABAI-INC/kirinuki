@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "kirinuki": { "command": "./python.sh", "args": ["-m", "kirinuki", "tools"] }
+  }
+}

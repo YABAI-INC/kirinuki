@@ -1,0 +1,23 @@
+name: Tests
+# The tests need the networks from the release models-1. Once that is out, add: push (branches: [main]) and pull_request.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fuse3
+      - run: pip install -r requirements.txt pytest
+      - run: npm ci && npx tsc --noEmit && npm run build
+        working-directory: web
+      - uses: actions/cache@v4
+        with: {path: data/models, key: "models-${{ hashFiles('kirinuki/weights.json') }}"}
+      - run: ls tests/test_*.py | xargs -P 4 -n 1 python -m pytest -q --tb=short

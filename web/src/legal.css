@@ -1,0 +1,4 @@
+.legal { min-height: 100vh; background: var(--bg) } .legal > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem clamp(1.1rem, 4.5vw, 5rem); border-bottom: 1px solid var(--line) } .legal > header nav { display: flex; gap: 1.4rem }
+.legal main { max-width: 44rem; margin: 0 auto; padding: clamp(1.5rem, 5vw, 3.5rem) 1.1rem 4rem; display: grid; gap: 1.8rem; line-height: 1.6 } .legal h1 { font-size: 2rem; line-height: 1.15 } .legal .dim { color: var(--dim); margin-top: -1.2rem } .legal section { display: grid; gap: .7rem } .legal h2 { font-size: 1.15rem }
+.legal ul { list-style: square; padding-left: 1.2rem; display: grid; gap: .3rem } .legal .brand { color: var(--ink) }
+@media (max-width: 600px) { .legal dl div { grid-template-columns: minmax(0, 1fr); gap: .2rem } }

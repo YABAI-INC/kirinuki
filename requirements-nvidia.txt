@@ -1,0 +1,4 @@
+# NVIDIA cards under Linux: also PyTorch, which runs the larger network there
+torch==2.9.0
+safetensors
+-r requirements.txt

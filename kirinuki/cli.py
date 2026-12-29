@@ -12,6 +12,7 @@ import argparse
 import base64
 import getpass
 import json
+import math
 import os
 import re
 import shlex
@@ -308,7 +309,7 @@ def scan(c, a):
 
 
 def upload(c, a):
-    opts, sent = c.ask("GET", "/me")["defaults"], 0
+    opts, sent = {k: v for k, v in c.ask("GET", "/me")["defaults"].items() if not k.startswith("compress")}, 0  # as the server is set
     files = [(f, f.parent.relative_to(p.parent).as_posix() if p.is_dir() else "") for p in map(Path, a.files) for f in (sorted(p.rglob("*")) if p.is_dir() else [p])
              if f.is_file() and (not p.is_dir() or f.suffix.lower() in config.MEDIA_EXT)]
     if not files:
@@ -338,6 +339,12 @@ def _progress(what="", part=0.):
         print(f"\r\033[K{what[:50]} {part:.0%}" if what else "\r\033[K", end="", file=sys.stderr, flush=True)
 
 
+def _left(q):
+    """How long the queue still needs, in words"""
+    m = math.ceil((q.get("left") or 0) / 60)
+    return "" if not m else f"{'about' if q['exact'] else 'at least'} {f'{m // 60} h {m % 60} min' if m >= 60 else f'{m} min'} left"
+
+
 def wait(c, a):
     while True:
         q = c.ask("GET", "/jobs")
@@ -351,7 +358,7 @@ def wait(c, a):
                 print(f"{j['name']}: {j['kind']} failed: {j['message']}", file=sys.stderr)
             return 1 if bad else 0
         now = next((j for j in q["jobs"] if j["status"] == "running"), None)
-        _progress(f"{all_ - left} of {all_} done" + (f", {tidy(now['name'])}" if now else ""), now["progress"] if now else 0)
+        _progress(f"{all_ - left} of {all_} done" + (f", {_left(q)}" if _left(q) else "") + (f", {tidy(now['name'])}" if now else ""), now["progress"] if now else 0)
         time.sleep(1)
 
 
@@ -360,7 +367,7 @@ def queue(c, a):
         c.ask("POST", f"/jobs/{a.do}", json=dict(ids=[]))
     q = c.ask("GET", "/jobs")
     n = q["counts"]
-    _show(a, q, [", ".join(f"{n[k]} {t}" for k, t in (("running", "running"), ("queued", "waiting"), ("error", "failed"), ("cancelled", "stopped"), ("done", "done")) if n.get(k)) or "Nothing has been processed yet", *(["Paused"] if q["paused"] else []),
+    _show(a, q, [", ".join(f"{n[k]} {t}" for k, t in (("running", "running"), ("queued", "waiting"), ("error", "failed"), ("cancelled", "stopped"), ("done", "done")) if n.get(k)) or "Nothing has been processed yet", *(["Paused"] if q["paused"] else []), *([_left(q).capitalize()] if _left(q) else []),
                  *(f"  {j['status']:<8} {j['kind']:<9} {tidy(j['name'])}{format(j['progress'], ' .0%') if j['status'] == 'running' else ''}{': ' + j['message'] if j['status'] == 'error' else ''}" for j in q["jobs"] if j["status"] in ("running", "queued", "error"))][:40])
 
 

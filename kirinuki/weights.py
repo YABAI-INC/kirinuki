@@ -63,7 +63,7 @@ def fetch(name):
                         state[name] = have, want["size"]
             except OSError as e:
                 if attempt == 4:
-                    raise RuntimeError(f"A file the search needs could not be fetched ({e}). Check the internet connection and try again.")
+                    raise RuntimeError(f"A required model file could not be downloaded ({e}). Check the internet connection and try again.")
         with open(part, "rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != want["sha256"]:
                 part.unlink()

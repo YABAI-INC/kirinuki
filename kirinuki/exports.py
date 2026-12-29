@@ -62,11 +62,11 @@ def make(picks, how, pattern, search, u):
         v = agent.video(p.video_id, u)
         a, b = max(0, p.start - how.pad), min(v["duration"], p.end + how.pad)
         if not 0 < b - a <= 600:
-            raise HTTPException(400, f"Bad range for {v['name']}: clips must be inside the video and up to 10 minutes long")
+            raise HTTPException(400, f"Invalid range for {v['name']}: clips must be inside the video and up to 10 minutes long")
         try:
             f = clips.clip(v, a, b, how.format, how.height, agent.main_audio(v) if how.audio is None else how.audio, how.quality, how.fps, how.loud)
         except RuntimeError as e:
-            raise HTTPException(500, f"A clip could not be made: {e}")
+            raise HTTPException(500, f"A clip could not be created: {e}")
         first = name = named(pattern or PATTERN, v, p.start, p.end, n, p.note or p.label, search)
         k = 1
         while (name + f.suffix).lower() in used:
@@ -94,7 +94,7 @@ def as_zip(picks: list[agent.Pick] = Body(), how: How = Body(How()), pattern: st
 def on_this_computer(picks: list[agent.Pick] = Body(), how: How = Body(How()), pattern: str = Body(PATTERN, max_length=200), search: str = Body("", max_length=200), name: str = Body("", max_length=80), u=Helper):
     """Into a folder of its own beside the files made for editing. Nothing that is there is replaced."""
     if not agent._beside(u):
-        raise HTTPException(403, "Only on the computer Kirinuki runs on")
+        raise HTTPException(403, "Only available on the computer that runs Kirinuki")
     base = clips.edit_folder() / "Exports" / (plain(name) or time.strftime("%Y-%m-%d"))
     base.mkdir(parents=True, exist_ok=True)
     out = []

@@ -26,6 +26,7 @@ DRAWN = 0.0  # how much closer a drawn picture has to be to "drawing" than to "p
 TO_YUV = np.linalg.inv(np.array([[1.164384, 0, 1.792741], [1.164384, -0.213249, -0.532909], [1.164384, 2.112402, 0]])).T.astype(np.float32)
 BYTES = 512  # of one stored picture: 1024 values of 4 bits, for both
 BATCH = 16  # for ONNX Runtime
+CLEAR = {"large": .05}  # and by how much a single shot has to differ from its video to count as the other kind
 _lock = threading.RLock()
 
 

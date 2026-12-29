@@ -35,7 +35,7 @@ class Root:
             return
         f = one("SELECT * FROM folders WHERE id=? AND user_id=?", fid, u["id"])
         if not f:
-            raise HTTPException(404, "No such folder")
+            raise HTTPException(404, "Folder not found")
         self.path, self.remote, self.read_only = Path(f["path"]), bool(f["connection_id"]), bool(f["read_only"])
         self.name = f["name"] or self.path.name or str(self.path)
 
@@ -48,14 +48,14 @@ class Root:
         """The real path of something in this root. Refuses anything that would lead outside it."""
         parts = [p for p in str(rel).split("/") if p]
         if any(p.startswith(".") and (p in (".", "..") or p == TRASH) or "\0" in p for p in parts):
-            raise HTTPException(400, "That is not a place in this folder")
+            raise HTTPException(400, "Invalid path for this folder")
         p = self.path.joinpath(*parts)
         try:
             inside = not parts or self.path.resolve() in p.resolve().parents
         except (OSError, RuntimeError):
             inside = False
         if not inside:
-            raise HTTPException(400, "That is not a place in this folder")
+            raise HTTPException(400, "Invalid path for this folder")
         return p
 
     def rel(self, path):
@@ -66,11 +66,11 @@ class Root:
         if self.read_only:
             raise HTTPException(403, f"{self.name} was added for reading only")
         if self.id and not self.remote and not self.user["admin"]:
-            raise HTTPException(403, "Only an admin can change files on the server")
+            raise HTTPException(403, "Only administrators can change files on the server")
         if self.remote and not os.path.ismount(self.path):
             raise HTTPException(409, f"{self.name} is not connected right now")
         if not self.id and not library.uploads_ready():
-            raise HTTPException(503, "The storage for uploads is not connected right now. Try again in a minute.")
+            raise HTTPException(503, "The upload storage is not connected. Try again in a minute.")
         if not self.path.is_dir():
             raise HTTPException(409, f"{self.name} is not available. Is its drive connected?")
         return self
@@ -82,11 +82,11 @@ def good_name(name):
     if not n or n.startswith(".") or n.endswith("."):
         raise HTTPException(400, "Enter a name that does not start or end with a dot")
     if bad := re.search(r'[\x00-\x1f<>:"/\\|?*]', n):
-        raise HTTPException(400, f"Names cannot contain {bad.group()!r}" if bad.group().isprintable() else "That name has characters that cannot be used")
+        raise HTTPException(400, f"Names cannot contain {bad.group()!r}" if bad.group().isprintable() else "The name contains unsupported characters")
     if n.split(".")[0].lower() in RESERVED:
-        raise HTTPException(400, "Windows reserves that name. Choose another.")
+        raise HTTPException(400, "This name is reserved by Windows. Choose another.")
     if len(n.encode()) > 240:
-        raise HTTPException(400, "That name is too long")
+        raise HTTPException(400, "The name is too long")
     return n
 
 
@@ -102,11 +102,11 @@ def polite():
     try:
         yield
     except FileNotFoundError:
-        raise HTTPException(404, "It is no longer there. Refresh to see what changed.")
+        raise HTTPException(404, "The item no longer exists. Refresh to update the list.")
     except PermissionError:
-        raise HTTPException(409, "The system refused. The file may be open in another program, or you may not have permission.")
+        raise HTTPException(409, "Access denied. The file may be open in another application, or permissions may be missing.")
     except OSError as e:
-        raise HTTPException(409, f"That did not work: {e.strerror or e}")
+        raise HTTPException(409, f"The operation failed: {e.strerror or e}")
 
 
 # ---- one change at a time in each root
@@ -122,7 +122,7 @@ def alone(*roots, wait=3):
     try:
         for x in locks:
             if not x.acquire(timeout=wait):
-                raise HTTPException(409, "Another change to this folder is still running. Try again when it is done.")
+                raise HTTPException(409, "Another operation on this folder is in progress. Try again when it has finished.")
             held.append(x)
         yield
     finally:
@@ -142,7 +142,7 @@ def _not_syncing(root, rel):
     for s in rows("SELECT id,path FROM syncs WHERE user_id=? AND folder_id IS ?", root.user["id"], root.key):
         a, b = s["path"] + "/", rel + "/"
         if sync.busy(s["id"]) and (not s["path"] or not rel or a.startswith(b) or b.startswith(a)):
-            raise HTTPException(409, "This is being synced right now. Wait until it is done, or stop the sync.")
+            raise HTTPException(409, "This folder is being synced. Wait until the sync has finished, or stop it.")
 
 
 @contextmanager
@@ -232,7 +232,7 @@ def start(user_id, label, work):
         except HTTPException as e:
             t.status, t.message = "error", e.detail
         except OSError as e:
-            t.status, t.message = "error", f"That did not work: {e.strerror or e}"
+            t.status, t.message = "error", f"The operation failed: {e.strerror or e}"
         except Exception as e:
             log.exception("%s failed", label)
             t.status, t.message = "error", str(e)[:200]
@@ -352,10 +352,10 @@ def tree(u=User):
     links = rows("SELECT f.*,c.kind,c.name service FROM folders f LEFT JOIN connections c ON c.id=f.connection_id WHERE f.user_id=? ORDER BY f.id", u["id"])
     for f in [None, *links]:
         root = Root(f["id"] if f else 0, u)
-        state = storage.state(f) if f and f["connection_id"] else dict(online=root.path.is_dir() and (bool(f) or library.uploads_ready()), error="" if f or library.uploads_ready() else "The storage for uploads is not connected right now")
+        state = storage.state(f) if f and f["connection_id"] else dict(online=root.path.is_dir() and (bool(f) or library.uploads_ready()), error="Server folders require administrator rights" if f and f["path"].startswith(HELD) else "" if f or library.uploads_ready() else "The upload storage is not connected")
         dirs, looking = folders_of(root) if state["online"] else (_dirs.get((u["id"], root.id), [0, []])[1], False)
         out.append(dict(id=root.id, name=root.name, kind=f["kind"] if f and f["kind"] else "local" if f else "uploads",
-                        path=(f"{f['service']}: {f['remote'] or '/'}" if f["connection_id"] else f["path"]) if f else "",
+                        path=(f"{f['service']}: {f['remote'] or '/'}" if f["connection_id"] else f["path"].removeprefix(HELD)) if f else "",
                         read_only=root.read_only or bool(f and not f["connection_id"] and not u["admin"]), dirs=dirs, looking=looking,
                         watch=bool(f and f["watch"]), photos=not f or bool(json.loads(f["opts"]).get("photos")), **state))
     return dict(roots=out, syncs=sync.of_user(u["id"]), tasks=tasks_of(u["id"]), unfinished=uploads.unfinished(u["id"]))
@@ -367,7 +367,7 @@ def make_folder(root: int = Body(), path: str = Body(), name: str = Body(), u=Us
     p = r.at(path) / good_name(name)
     with polite(), alone(r):
         if _taken(p):
-            raise HTTPException(409, "Something with that name is already there")
+            raise HTTPException(409, "An item with this name already exists")
         p.mkdir()
     _seen(r, add=[r.rel(p)])
     return dict(root=root, path=r.rel(p))
@@ -378,7 +378,7 @@ def rename(root: int = Body(), path: str = Body(), name: str = Body(), u=User):
     r = Root(root, u).writable()
     src = r.at(path)
     if src == r.path:
-        raise HTTPException(400, "Use the folder's settings to change what it is called here")
+        raise HTTPException(400, "Use the folder settings to change the display name")
     name = good_name(name)
     with polite(), alone(r):
         if src.is_file() and Path(name).suffix.lower() != src.suffix.lower():
@@ -392,7 +392,7 @@ def rename(root: int = Body(), path: str = Body(), name: str = Body(), u=User):
         group = _group(src)
         pairs = [(f, dst.with_name(dst.stem + f.name[len(src.stem):]) if f != src else dst) for f in group]
         if any(_taken(b, a) for a, b in pairs):
-            raise HTTPException(409, "Something with that name is already there")
+            raise HTTPException(409, "An item with this name already exists")
         with settled(_inside(r, path)):
             folder = src.is_dir()
             for a, b in pairs:
@@ -458,7 +458,7 @@ def move(items: list[dict] = Body(), root: int = Body(), path: str = Body(""), u
         raise HTTPException(507, "There is not enough free space there")
     used, limit = library.usage(u)
     if b.id == 0 and limit is not None and used + need > limit:
-        raise HTTPException(413, f"This does not fit in your {limit / 1e9:.0f} GB of storage")
+        raise HTTPException(413, f"This exceeds your quota of {limit / 1e9:.0f} GB")
 
     def work(t):
         t.total = need
@@ -533,7 +533,7 @@ def trash(u=User):
 def _batch(r, name):
     p = r.path / TRASH / name
     if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-z-]{1,20}", name) or not p.is_dir():
-        raise HTTPException(404, "That is no longer in the trash")
+        raise HTTPException(404, "The item is no longer in the trash")
     return p
 
 
@@ -588,7 +588,7 @@ def sweep():
 def stop_task(tid: int, u=User):
     t = _tasks.get(tid)
     if not t or t.user != u["id"]:
-        raise HTTPException(404, "That is already over")
+        raise HTTPException(404, "This operation has already finished")
     t.stop = True
 
 
@@ -597,7 +597,7 @@ def change_folder(fid: int, name: str | None = Body(None), path: str | None = Bo
     """`path`: the folder now lives somewhere else, for example because its drive got another letter."""
     r = Root(fid, u)
     if not fid:
-        raise HTTPException(400, "Uploads cannot be changed")
+        raise HTTPException(400, "The uploads folder cannot be changed")
     if name is not None:
         run("UPDATE folders SET name=? WHERE id=?", name.strip()[:80], fid)
     if read_only is not None:
@@ -612,13 +612,13 @@ def change_folder(fid: int, name: str | None = Body(None), path: str | None = Bo
     if path is None:
         return
     if r.remote or not u["admin"]:
-        raise HTTPException(403, "Only an admin can point a folder on the server somewhere else")
+        raise HTTPException(403, "Only administrators can change the location of a server folder")
     p = local_path(path)
     may_link(p, fid)
     with alone(r), settled(vids := _inside(r, "")):
         there = sum((p / Path(v["path"]).relative_to(r.path)).exists() for v in vids)
         if vids and not there:
-            raise HTTPException(400, "None of this folder's videos are there. Choose the folder that holds the same files.")
+            raise HTTPException(400, "None of the videos in this folder were found at that location. Select the folder that contains the same files.")
         with tx():
             for v in vids:
                 run("UPDATE videos SET path=? WHERE id=?", str(p / Path(v["path"]).relative_to(r.path)), v["id"])
@@ -636,10 +636,10 @@ def local_path(text):
     elif m := re.match(r"^([A-Za-z]):[\\/]?(.*)$", t):
         t = f"/mnt/{m[1].lower()}/" + m[2].replace("\\", "/")
     elif t.startswith("\\\\"):
-        raise HTTPException(400, "That is a network address. Use Add, Network folder.")
+        raise HTTPException(400, "This is a network address. Use Add, Network or cloud storage.")
     p = Path(t).expanduser()
     if not p.is_absolute() or not p.is_dir():
-        raise HTTPException(400, "That folder does not exist")
+        raise HTTPException(400, "The folder does not exist")
     return p.resolve()
 
 
@@ -647,10 +647,43 @@ def may_link(p, but=None):
     for f in rows("SELECT id,path FROM folders WHERE connection_id IS NULL"):
         q = Path(f["path"])
         if f["id"] != but and (p == q or p in q.parents or q in p.parents):
-            raise HTTPException(409, "That folder overlaps one that is already linked")
+            raise HTTPException(409, "The folder overlaps one that is already linked")
     data = config.DATA.resolve()
     if p == data or p in data.parents or data in p.parents:
-        raise HTTPException(400, "That folder holds the app's own data")
+        raise HTTPException(400, "The folder contains the application data of Kirinuki")
+    top = library.disk_root().resolve()
+    if p == top or p in top.parents or top in p.parents:
+        raise HTTPException(409, "The folder overlaps the one that holds the user folders")
+
+
+HELD = "held:"  # before the path of a server folder whose owner is not an admin (any more): nothing can be read there
+
+
+def settle_rights():
+    """Folders on the server are for admins. When somebody stops being one, theirs are put out of reach, with everything known about
+    the videos kept, and they come back if the person is made an admin again."""
+    from . import sync
+    for f in rows("SELECT f.id,f.path,u.admin FROM folders f JOIN users u ON u.id=f.user_id WHERE f.connection_id IS NULL"):
+        held = f["path"].startswith(HELD)
+        if bool(f["admin"]) != held:
+            continue
+        if held:
+            try:
+                may_link(Path(f["path"][len(HELD):]), f["id"])
+            except HTTPException:
+                continue  # another admin has linked it since
+            change = lambda p: p.removeprefix(HELD)  # noqa: E731
+        else:
+            change = lambda p: HELD + p  # noqa: E731
+            for s in rows("SELECT id FROM syncs WHERE folder_id=?", f["id"]):
+                sync.stop(s["id"], wait=True)
+            run("UPDATE jobs SET status='cancelled' WHERE status='queued' AND video_id IN(SELECT id FROM videos WHERE folder_id=?)", f["id"])
+        with tx():
+            run("UPDATE folders SET path=? WHERE id=?", change(f["path"]), f["id"])
+            for v in rows("SELECT id,path FROM videos WHERE folder_id=?", f["id"]):
+                p = change(v["path"])
+                run("UPDATE videos SET path=?,missing=? WHERE id=?", p, int(not os.path.exists(p)), v["id"])
+    _dirs.clear()
 
 
 def settle_uploads():

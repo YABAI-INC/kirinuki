@@ -1,4 +1,4 @@
-"""Uploads that break off and carry on, duplicates, and compression that cannot be refused."""
+"""Uploads that break off and carry on, duplicates, and who can choose compression."""
 import json
 import os
 import subprocess
@@ -147,20 +147,31 @@ def test_a_disguised_playlist_opens_nothing(two, tmp_path):
         assert subprocess.run(["ffmpeg", "-v", "error", *media.SAFE, "-i", str(trap), "-f", "null", "-"], capture_output=True).returncode
 
 
-def test_compression_cannot_be_refused(two):
+def test_compression_is_the_default_and_only_some_can_refuse_it(two):
     uma, ugo, una, data = two
-    vid = put_video(una, data, "c.mkv", opts=dict(compress=False, compress_quality=40)).json()["id"]
-    j = one("SELECT * FROM jobs WHERE video_id=? AND kind='compress'", vid)
+    job = lambda vid: one("SELECT * FROM jobs WHERE video_id=? AND kind='compress'", vid)  # noqa: E731
+    vid = put_video(una, data, "c.mkv", opts=dict(visual=True)).json()["id"]
+    j = job(vid)
     assert j and json.loads(j["opts"])["compress_quality"] == settings.get("compress_quality")
+    refuse = dict(compress=False, compress_quality=40)
+    assert una.get("/api/me").json()["may_compress"] and not job(put_video(una, data + b"1", "d.mkv", opts=refuse).json()["id"])
     run("UPDATE users SET admin=0 WHERE name='una'")
     try:
+        assert not una.get("/api/me").json()["may_compress"]
+        k = job(put_video(una, data + b"2", "e.mkv", opts=refuse).json()["id"])
+        assert k and json.loads(k["opts"])["compress_quality"] == settings.get("compress_quality")
+        assert una.post("/api/reindex", json=dict(videos=[vid], kinds=["compress"])).status_code == 403
+        settings.put("user_compress", True)
+        assert not job(put_video(una, data + b"3", "f.mkv", opts=refuse).json()["id"])
+        assert una.post("/api/jobs/cancel", json=dict(ids=[k["id"]])).status_code == 200 and job(k["video_id"])["status"] == "cancelled"
+        assert una.post("/api/reindex", json=dict(videos=[k["video_id"]], kinds=["compress"])).status_code == 200 and job(k["video_id"])["status"] == "queued"
+        settings.put("user_compress", False)
         assert una.post("/api/jobs/cancel", json=dict(ids=[j["id"]])).status_code == 403
         una.post("/api/jobs/cancel", json=dict(ids=[]))
         left = {x["kind"]: x["status"] for x in rows("SELECT kind,status FROM jobs WHERE video_id=?", vid)}
         assert left["compress"] == "queued" and left["visual"] == "cancelled"
     finally:
         run("UPDATE users SET admin=1 WHERE name='una'")
-    assert una.post("/api/reindex", json=dict(videos=[vid], kinds=["compress"])).status_code == 403
     assert ugo.get("/api/me").json()["told"] is False
     ugo.post("/api/me/agree", json=dict(to="altered"))
     assert ugo.get("/api/me").json()["told"] is True

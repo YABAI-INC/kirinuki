@@ -20,7 +20,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 
-from . import auth, config, settings, system
+from . import auth, config, settings, system, update
 from .db import one, run
 
 ON = os.environ.get("KIRINUKI_LOCAL") == "1"
@@ -68,7 +68,6 @@ def _owner():
     if not u:
         auth.create_user("Me", secrets.token_urlsafe(24), True)
         settings.put("open", True)
-        settings.put("compress_uploads", False)  # their own disk and their own files: they can turn it on under Admin
         u = one("SELECT * FROM users WHERE admin=1 ORDER BY id")
     return u
 
@@ -192,7 +191,7 @@ async def share(request: Request, on: bool = Body(), name: str = Body(""), passw
     if on and settings.get("open"):
         name = auth.clean_name(name)
         if one("SELECT 1 FROM users WHERE name=? AND id<>?", name, u["id"]):
-            raise HTTPException(409, "That name is taken")
+            raise HTTPException(409, "This name is already in use")
         run("UPDATE users SET pw=?, name=? WHERE id=?", auth._good_password(password, name), name, u["id"])
         settings.put("open", False)
         settings.put("signup", "invite")
@@ -312,9 +311,11 @@ def main(port=None, background=False, window=True):
         threading.Thread(target=_go, args=(port, key, window), daemon=True).start()
     from .main import app
     _server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=3))
+    update.server, update.again = _server, update.command("open", "--background")  # the window that is open now finds it again
     try:
         _server.run([s])
     finally:
         _running().unlink(missing_ok=True)
+        update.finish()
         logging.shutdown()
         os._exit(0)  # a thread that waits for a slow file must not keep a closed program alive

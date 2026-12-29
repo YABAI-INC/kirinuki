@@ -14,6 +14,8 @@ from .ops import log
 from .system import tied
 
 LEASE = 90  # seconds a machine elsewhere may stay silent before its work goes to another
+LANES = {"gpu": ("glance", "visual", "speech", "people", "screen", "compress"), "io": ("subtitles",)}  # a machine does one job of each at a time
+ORDER = "kind='compress', kind IN('people','screen'), kind<>'glance', created, jobs.id"  # the order they are taken in
 TRIES = 2  # how often a job may take the worker down with it before it counts as failed
 _wake = threading.Event()
 # Work on a network folder waits while that folder is not connected
@@ -56,16 +58,81 @@ def claim(kinds, worker=None):
                   "AND w.kind='visual' AND w.status IN('queued','running'))) "  # they go by the shots the other one finds
                   # never two machines on one video, as one of them may replace the file
                   "AND NOT EXISTS(SELECT 1 FROM jobs b WHERE b.video_id=jobs.video_id AND b.status='running' AND (b.kind='compress' OR jobs.kind='compress')) "
-                  "ORDER BY kind='compress', kind IN('people','screen'), kind<>'glance', created, id LIMIT 1", *kinds)
+                  f"ORDER BY {ORDER} LIMIT 1", *kinds)
         if not job:
             return None
         # Claimed in one statement, so a job cancelled or taken a moment ago is not started
-        if run("UPDATE jobs SET status='running', progress=0, stop=0, attempts=attempts+1, worker=?, lease=? WHERE id=? AND status='queued'",
-               worker, time.time() + LEASE if worker else None, job["id"]).rowcount:
+        if run("UPDATE jobs SET status='running', progress=0, stop=0, attempts=attempts+1, worker=?, lease=?, started=? WHERE id=? AND status='queued'",
+               worker, time.time() + LEASE if worker else None, time.time(), job["id"]).rowcount:
             return dict(job)
 
 
+# How much there is to do in a job, and what else its speed depends on. A photo counts as one, whatever it is.
+WORK = ("CASE WHEN codec='photo' THEN 1 ELSE max(coalesce(duration,0),1)*CASE kind WHEN 'compress' THEN coalesce(width*height,0)/1e6 ELSE 1 END END work, "
+        "CASE WHEN codec='photo' THEN 'photo' WHEN kind='speech' THEN json_extract(opts,'$.speech_model')||' '||json_extract(opts,'$.speech_task') ELSE '' END how")
+
+
+def _learn(job_id, seconds):
+    """Remember how fast this went. Older jobs count for less and less, so new hardware shows after a few."""
+    j = one(f"SELECT kind,worker,{WORK} FROM jobs JOIN videos v ON v.id=video_id WHERE jobs.id=?", job_id)
+    if j and j["work"] and j["how"] is not None:
+        run("INSERT INTO paces VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET seconds=seconds*.9+excluded.seconds, work=work*.9+excluded.work",
+            j["kind"], j["how"], j["worker"] or 0, seconds, j["work"])
+
+
+def _remaining(j, usual, now):
+    """Seconds a running job still needs: at first by how long such jobs usually take, then more and more by its own speed."""
+    p, spent = j["progress"] or 0, max(0, now - j["started"]) if j["started"] else 0
+    if spent > 3 and p >= .03:
+        own = spent / p
+        trust = 1 if usual is None else min(1, 3 * p)
+        return (trust * own + (1 - trust) * (usual or 0)) * (1 - p)
+    return None if usual is None else max(0, usual - spent)
+
+
+def forecast():
+    """{job: (seconds of work, seconds until it is finished, whether that is certain enough to show)} for everything that runs or waits,
+    by playing the queue through as the machines would take it. What was never timed counts as nothing, and makes all after it uncertain."""
+    now, paces = time.time(), {}
+    for r in rows("SELECT * FROM paces"):
+        paces[r["kind"], r["how"], r["worker"]] = r["seconds"] / r["work"]
+        paces.setdefault((r["kind"], r["how"]), r["seconds"] / r["work"])  # for a machine that has not done one yet
+    todo = rows(f"SELECT jobs.id,video_id,kind,status,progress,started,worker,{WORK},{REACHABLE} open FROM jobs JOIN videos v ON v.id=video_id "
+                f"WHERE status IN('queued','running') ORDER BY status='queued', kind='subtitles', {ORDER}")  # subtitles last, as they can depend on the rest
+    at = [0] * bool(settings.get("work_here")) + [r["id"] for r in rows("SELECT id FROM workers WHERE active=1 AND seen>?", now - 45)]
+    lane = {k: name for name, kinds in LANES.items() for k in kinds}
+    free, ends, out = {(m, name): (0, True) for m in at for name in LANES}, {}, {}
+
+    def usual(j, m):
+        pace = paces.get((j["kind"], j["how"], m), paces.get((j["kind"], j["how"])))
+        return None if pace is None else pace * j["work"]
+    for j in todo:
+        before = ends.setdefault(j["video_id"], {})
+        if j["status"] == "running":
+            m = j["worker"] or 0
+            left = _remaining(j, usual(j, m), now)
+            end = left or 0, left is not None
+            free[m, lane[j["kind"]]] = end
+        elif j["kind"] == "subtitles" and "visual" in before:  # read along with the pictures
+            left, end = 0, before["visual"]
+        else:
+            spots = [k for k in free if k[1] == lane[j["kind"]]]
+            spot = min(spots, key=lambda k: free[k][0], default=None)
+            left = usual(j, spot[0] if spot else 0)
+            if not spot or not j["open"]:  # nobody to do it, or its folder is away
+                out[j["id"]] = left, 0, False
+                continue
+            wait = [free[spot]] + [e for k, e in before.items() if j["kind"] == "compress" or j["kind"] in ("people", "screen") and k == "visual"]
+            end = max(w[0] for w in wait) + (left or 0), left is not None and all(w[1] for w in wait)
+            free[spot] = end
+        before[j["kind"]] = end
+        out[j["id"]] = left, *end
+    return out
+
+
 def finish(job_id, status, message, seconds):
+    if status == "done" and seconds:
+        _learn(job_id, seconds)
     run("UPDATE jobs SET status=?, message=?, progress=?, seconds=?, worker=NULL, lease=NULL, attempts=CASE WHEN ?='queued' THEN 0 ELSE attempts END WHERE id=?",
         status, message, float(status == "done"), seconds, status, job_id)
 

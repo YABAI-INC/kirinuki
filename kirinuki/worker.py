@@ -26,7 +26,6 @@ from .ops import log, start_log
 IDLE = float(os.environ.get("KIRINUKI_IDLE", "60"))
 CACHE_GB = float(os.environ.get("KIRINUKI_WORK_CACHE_GB", "20"))  # videos a remote machine keeps for the next task on them
 _stop = threading.Event()  # the app is closing: put work back in the queue
-LANES = {"gpu": ("glance", "visual", "speech", "people", "screen", "compress"), "io": ("subtitles",)}
 
 
 def _sound(path):
@@ -65,11 +64,11 @@ def _why_keep(src, tmp, info, new):
     if abs(new["duration"] - info["duration"]) > 1 or any(len(new[k]) != len(info[k]) for k in ("audio", "subs")):
         raise RuntimeError("Compressed copy did not match the original's length or tracks")
     if new["size"] > info["size"] * 0.85:
-        return "Already efficient; kept the original"
+        return "Already efficiently encoded; original kept"
     ts = np.linspace(0.03, 0.97, 24) * info["duration"]
     sim = (_embed_at(src, ts, info) * _embed_at(tmp, ts, info)).sum(1)
     if np.median(sim) < 0.97 or sim.min() < 0.90:
-        return f"Would change search results (similarity {sim.min():.2f}); kept the original"
+        return f"Compression would alter search results (similarity {sim.min():.2f}); original kept"
 
 
 def compress(path, info, quality, progress, cancelled, into=None):
@@ -153,11 +152,11 @@ class Here:
         library.save_visual(v["id"], r, job["kind"] == "glance")
 
     def shots(self, job, v):
-        """What the picture index knows: (when each shot starts and ends, the vectors)"""
+        """What the picture index knows: (when each shot starts and ends, the vectors, the shot each of them is from)"""
         r = one("SELECT shots,codes,shot_id FROM visual WHERE video_id=?", v["id"])
         if not r:
-            raise RuntimeError("The pictures of this video have to be indexed first")
-        return np.frombuffer(r["shots"], np.float32).reshape(-1, 2).astype(float), np.frombuffer(r["codes"], np.uint8).reshape(len(r["shot_id"]) // 4, -1)
+            raise RuntimeError("The visuals of this video must be indexed first")
+        return np.frombuffer(r["shots"], np.float32).reshape(-1, 2).astype(float), np.frombuffer(r["codes"], np.uint8).reshape(len(r["shot_id"]) // 4, -1), np.frombuffer(r["shot_id"], np.uint32)
 
     def people(self, job, v, found):
         people.save(v["id"], found)
@@ -196,7 +195,7 @@ class There:
             except self.net.HTTPError as e:
                 why = str(e) or type(e).__name__
             if time.monotonic() > ends or _stop.is_set():
-                raise ConnectionError(f"Lost the server: {why}")
+                raise ConnectionError(f"Connection to the server lost: {why}")
             _stop.wait(wait)
             wait = min(30, wait * 2)
         if r.status_code >= 400:
@@ -226,7 +225,7 @@ class There:
             while kept and sum(x.stat().st_size for x in kept) + v["size"] > CACHE_GB * 1e9:
                 kept.pop(0).unlink(missing_ok=True)
             if shutil.disk_usage(d).free < v["size"] * 2 + 2e9:
-                raise RuntimeError("This machine has too little free disk space")
+                raise RuntimeError("This worker does not have enough free disk space")
             ends = time.monotonic() + 600
             while (have := part.stat().st_size if part.exists() else 0) < v["size"]:
                 try:
@@ -234,7 +233,7 @@ class There:
                         if r.status_code == 410:
                             raise InterruptedError
                         if r.status_code != 206:
-                            raise RuntimeError(f"The video could not be fetched ({r.status_code})")
+                            raise RuntimeError(f"The video could not be downloaded ({r.status_code})")
                         for chunk in r.iter_bytes(1 << 20):
                             if self.beats[job["id"]]["stop"]:
                                 raise InterruptedError
@@ -242,7 +241,7 @@ class There:
                             ends = time.monotonic() + 600
                 except self.net.HTTPError as e:
                     if time.monotonic() > ends:
-                        raise ConnectionError(f"Lost the server: {e}")
+                        raise ConnectionError(f"Connection to the server lost: {e}")
                     _stop.wait(3)
                 if _stop.is_set():
                     raise InterruptedError
@@ -274,7 +273,7 @@ class There:
 
     def shots(self, job, v):
         with np.load(io.BytesIO(self.ask("GET", f"/{job['id']}/shots")), allow_pickle=False) as z:
-            return z["shots"].astype(float), z["codes"]
+            return z["shots"].astype(float), z["codes"], z["shot_id"]
 
     def people(self, job, v, found):
         self.ask("POST", f"/{job['id']}/people", json=dict(found=[(float(t), k, [float(b) for b in box], float(sure), [round(float(x), 5) for x in vec], base64.b64encode(p).decode()) for t, k, box, sure, vec, p in found]))
@@ -328,8 +327,8 @@ def _do(place, job, v, progress, cancelled):
         place.lines(job, v, "subtitles", lines)
         return f"{len(lines)} lines"
     if job["kind"] == "people":
-        spans, codes = place.shots(job, v)
-        kind = o["people"] if o["people"] != "auto" else "drawn" if people.drawn(codes) else "real"
+        spans, codes, shot = place.shots(job, v)
+        kind = o["people"] if o["people"] in ("real", "drawn") else people.kinds(codes, shot, len(spans))
         found = people.look(path, info, spans, kind, progress, cancelled)
         place.people(job, v, found)
         return f"{len(found)} faces"
@@ -386,8 +385,8 @@ def main(server="", key="", attached=False):
     place = There(server, key) if server else Here()
     if attached:  # the app holds the other end of this pipe. It closes when the app asks us to stop, and when the app is gone
         threading.Thread(target=lambda: (sys.stdin.buffer.read(), _stop.set()), daemon=True).start()
-    last = dict.fromkeys(LANES.values(), time.monotonic())  # when each lane last had work
-    lanes = [threading.Thread(target=_loop, args=(place, kinds, last), name=name, daemon=True) for name, kinds in LANES.items()]
+    last = dict.fromkeys(jobs.LANES.values(), time.monotonic())  # when each lane last had work
+    lanes = [threading.Thread(target=_loop, args=(place, kinds, last), name=name, daemon=True) for name, kinds in jobs.LANES.items()]
     for t in lanes:
         t.start()
     while not _stop.wait(0.5):

@@ -44,6 +44,32 @@ Without a graphics card it is: 98 times real time until a video can be searched,
 
 So the app does both. The quick look makes everything searchable, and the full index replaces it while you work.
 
+## Sorting faces into people
+
+Measured on 139 videos, about 74 hours of series and films, live action and drawn:
+
+| | Before | Now |
+|---|---|---|
+| Groups seen three times or more | 2,734 | 1,076 |
+| Sorting everybody again | | 4 s |
+| Scanning a 53 minute live action episode for both kinds of face | 97 s | 43 s |
+| Scanning a 24 minute drawn episode | 22 to 25 s | 20 to 22 s |
+
+Two things made the difference. Each shot is now searched for one kind of face, real or drawn, as the picture index tells which it is; looking for both found most people twice. And groups are compared by their middle instead of by the average over all pairs of faces, with two rules that keep strangers apart: people seen in the same picture are never one person, and people from different series have to be more alike.
+
+Measured again on 102 videos, with 5,520 real and 26,621 drawn faces. Real faces that the detector is less than 87% sure of are mostly blurred, dark or turned away, and look like each other whoever they are. They no longer make or join groups. Each is given to a person seen clearly if it is alike enough (.50), or to nobody:
+
+| Real faces | Before | Now |
+|---|---|---|
+| Groups | 438 | 223 |
+| Groups seen three times or more | 110 | 57 |
+| Pairs in one picture that were sorted as one person | 7 of 1,087 | 1 of 610 |
+| Faces that belong to nobody | 0 | 874 |
+
+By eye, seven of the 18 largest groups were mixtures before. For drawn faces the limits were checked and stay as they were: groups alike by .82 or more are mostly one character, and below .79 mostly not.
+
+Groups that are less alike are offered on the People page and not joined. Judged by eye, about half of those offers are right for drawn faces and fewer for real ones. What stays split is mostly blurred, dark or seen from the side.
+
 ## Which networks were tried
 
 One picture from the middle of each shot, so these numbers compare networks with each other, not with the tables above. MSR-VTT is a public test with 1,000 ordinary clips; the number is how often the right one of 1,000 comes first.

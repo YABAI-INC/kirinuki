@@ -3,7 +3,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from kirinuki import auth, jobs
+from kirinuki import auth, jobs, settings
+from kirinuki.db import one, rows, run
 from kirinuki.main import app
 from conftest import put_video
 
@@ -142,6 +143,35 @@ def test_move_to_front_is_scoped_to_owner(live, tmp_path, sample):
         jobs.pause(False)
 
 
+def test_cancelling_some_tasks_leaves_the_rest(live):
+    ann, bob, vid = live
+    state = lambda: {j["id"]: j["status"] for j in ann.get("/api/jobs").json()["jobs"]}
+    jobs.pause(True)
+    try:
+        ann.post("/api/reindex", json=dict(videos=[vid], kinds=["visual", "subtitles", "speech"]))
+        a, b, c = [i for i, s in state().items() if s == "queued"]
+        bob.post("/api/jobs/cancel", json=dict(ids=[a, b]))
+        assert [state()[i] for i in (a, b, c)] == ["queued"] * 3
+        ann.post("/api/jobs/cancel", json=dict(ids=[a, b]))
+        assert [state()[i] for i in (a, b, c)] == ["cancelled", "cancelled", "queued"]
+        ann.post("/api/jobs/retry", json=dict(ids=[a]))  # what Undo does
+        assert [state()[i] for i in (a, b, c)] == ["queued", "cancelled", "queued"]
+        ann.post("/api/jobs/cancel", json=dict(ids=[a, c]))
+    finally:
+        jobs.pause(False)
+
+
+def test_a_running_search_says_how_far_it_is(live, monkeypatch):
+    from kirinuki import quant, search
+    ann, bob, _ = live
+    seen, scores = [], quant.scores
+    monkeypatch.setattr(quant, "scores", lambda *a: (seen.append((ann.get("/api/search/progress").json(), bob.get("/api/search/progress").json())), scores(*a))[1])
+    search._cache.clear()
+    assert ann.post("/api/search", json=dict(query="a plain red screen")).json()
+    assert seen[0] == (dict(what="load", done=0, total=1), None)
+    assert ann.get("/api/search/progress").json() is None and not search.progress
+
+
 def test_hardware_is_visible_but_only_admins_change_it(live):
     ann, bob, _ = live
     r = bob.get("/api/hardware").json()
@@ -185,3 +215,57 @@ def test_prepared_clip_is_made_once(live, monkeypatch):
     assert got[3].headers["content-disposition"].startswith("attachment")
     part = ann.get(url, headers={"range": "bytes=0-99"})
     assert part.status_code == 206 and len(part.content) == 100  # seeking in the player needs this
+
+
+def test_clips_close_together_become_one():
+    """Each is joined with everything near it, also when it is what closes the gap between two better ones"""
+    from kirinuki import search
+
+    def joined(*clips, **o):
+        out, count, o = [], {}, dict(merge=5, max_len=1e4, **o) if "max_len" not in o else dict(merge=5, **o)
+        for n, (v, a, b) in enumerate(clips):
+            h = dict(video_id=v, start=a, end=b, score=-n, lines=[n])
+            if not search._joined(out, h, o, count):
+                out.append(h)
+                count[v] = count.get(v, 0) + 1
+        assert count == {v: sum(x["video_id"] == v for x in out) for v in count}
+        return [(x["video_id"], x["start"], x["end"], sorted(x["lines"])) for x in out]
+    assert joined((1, 0, 2), (1, 10, 12), (2, 4, 6)) == [(1, 0, 2, [0]), (1, 10, 12, [1]), (2, 4, 6, [2])]
+    assert joined((1, 10, 12), (1, 0, 2), (1, 5, 7)) == [(1, 0, 12, [0, 1, 2])]
+    assert joined((1, 0, 2), (1, 5, 7), max_len=6) == [(1, 0, 2, [0]), (1, 5, 7, [1])]  # not longer than asked for
+
+
+def test_estimates_follow_the_speed_of_earlier_tasks(live):
+    ann, bob, vid = live
+    before = rows("SELECT * FROM paces")
+    seen = lambda: {j["kind"]: j for j in ann.get("/api/jobs").json()["jobs"] if j["status"] in ("queued", "running")}
+    jobs.pause(True)
+    try:
+        run("DELETE FROM paces")
+        run("UPDATE videos SET duration=100 WHERE id=?", vid)
+        ann.post("/api/reindex", json=dict(videos=[vid], kinds=["visual", "subtitles", "speech"]))
+        q = ann.get("/api/jobs").json()
+        assert not q["exact"] and seen()["visual"]["left"] is None and seen()["visual"]["ends"] is None
+        now = seen()
+        how = one(f"SELECT {jobs.WORK} FROM jobs JOIN videos v ON v.id=video_id WHERE jobs.id=?", now["speech"]["id"])["how"]
+        run("INSERT INTO paces VALUES('visual','',0,20,1000),('speech',?,0,50,1000)", how)
+        now, q = seen(), ann.get("/api/jobs").json()
+        assert (now["visual"]["left"], now["speech"]["left"], now["subtitles"]["left"]) == (2, 5, 0)
+        assert now["subtitles"]["ends"] == now["visual"]["ends"] and q["exact"] and q["left"] == 7  # one after the other, subtitles alongside
+        assert bob.get("/api/jobs").json()["left"] is None
+        # Half done after 10 s: its own speed counts now, and what comes after it waits for that long
+        run("UPDATE jobs SET status='running', progress=.5, started=? WHERE id=?", time.time() - 10, now["visual"]["id"])
+        now = seen()
+        assert now["visual"]["left"] == pytest.approx(10, abs=.5) and now["speech"]["ends"] == pytest.approx(15, abs=.5)
+        jobs.finish(now["visual"]["id"], "done", "", 4)
+        p = one("SELECT * FROM paces WHERE kind='visual'")
+        assert (p["seconds"], p["work"]) == (22, 1000)
+        settings.put("work_here", False)  # nobody to do it, so no end in sight
+        assert seen()["speech"]["ends"] is None and seen()["speech"]["left"] == 5
+    finally:
+        settings.put("work_here", True)
+        ann.post("/api/jobs/cancel", json=dict(ids=[]))
+        run("DELETE FROM paces")
+        for r in before:
+            run("INSERT INTO paces VALUES(?,?,?,?,?)", *r.values())
+        jobs.pause(False)

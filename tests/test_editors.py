@@ -195,7 +195,7 @@ def test_the_script_in_resolve_links_and_works(ned, request, monkeypatch, tmp_pa
     assert ask("/api/premiere/place", dict(picks=picks[:1], at="end")).json()["placed"] == [dict(start=3, end=5)]
     assert len(resolve.root.subs[0].clips) == 2 and resolve.now is resolve.root  # imported once, and the open bin stays open
     r = ask("/api/premiere/place", dict(picks=picks[:1], mode="insert"))
-    assert r.status_code == 422 and "free space" in r.text and r.json()["detail"].startswith("DaVinci Resolve")
+    assert r.status_code == 422 and "empty tracks" in r.text and r.json()["detail"].startswith("DaVinci Resolve")
     assert [c["track"] for c in ask("/api/premiere/run", dict(action="timeline", args=dict(start=0, end=2, audio=True))).json()["clips"]] == ["V1", "V2", "A1", "A2"]
     assert ask("/api/premiere/run", dict(action="mark", args=dict(markers=[dict(time=1, name="a"), dict(time=1, name="b")], playhead=2.5))).json() == dict(added=2)
     assert sorted(resolve.line.marks) == [24, 25] and resolve.line.now == "01:00:02:12"

@@ -1,11 +1,11 @@
 # Network and cloud folders
 
-On the Search page, press **+** above the files, then **Network or cloud folder**. The first time, an admin downloads [rclone](https://rclone.org) there with one click. Kirinuki uses it to reach other storage.
+On the Search page, press **+** above the files, then **Network or cloud storage**. The first time, an admin downloads [rclone](https://rclone.org) there with one click. Kirinuki uses it to reach other storage.
 
 There are two ways to use a connection:
 
-- **Add a folder** to the tree. The videos stay where they are and are read over the network.
-- **Sync** a folder in the tree with one on the connection: right-click it, then **Sync with a service**. The files are then in both places.
+- **Add folder** to the tree. The videos stay where they are and are read over the network.
+- **Sync** a folder in the tree with one on the connection: right-click it, then **Set up sync**. The files are then in both places.
 
 ## What to choose
 
@@ -22,7 +22,7 @@ You can paste `\\nas\videos` or `smb://nas/videos` as the address. Kirinuki in W
 
 ## Storage on another network
 
-The server running Kirinuki makes the connection, not the browser. If the NAS is in another place, either
+The server running Kirinuki makes the connection, not the browser. So a device on the server's network can be added by its local address, by admins from anywhere and by other users while they are on that network too. If the NAS is in another place, either
 
 - put both on a private network such as Tailscale and use the address it gives (best), or
 - forward the SSH port on the NAS's router and connect over SSH to the public address.
@@ -47,13 +47,13 @@ If Kirinuki runs on your own computer and Google Drive for desktop is installed 
 | Bring in from the service | New and changed files are copied here and indexed |
 | Keep both the same | Changes, new names and deletions go both ways. If both sides changed a file, both versions are kept |
 
-The first two leave deleted files alone unless you turn on **Follow deletions**.
+The first two leave deleted files alone unless you turn on **Propagate deletions**.
 
 Files that are replaced or deleted go to `.kirinuki-trash` on their own side. Kirinuki empties it after 30 days on the server and on folders in the tree; on a service that is only synced, empty it yourself. A sync stops without changing anything if one side is suddenly empty, or if an unusual number of files would be deleted.
 
 ## Good to know
 
-- Search data and bins survive renaming and moving, also when you do it in another program: use **Look for changes** afterwards.
+- Index data and bins survive renaming and moving, also when you do it in another application: use **Rescan for changes** afterwards.
 - Work on a network folder waits while the folder is offline, and carries on when it is back.
 - In WSL, videos on network folders are decoded by the processor, because Windows programs cannot read them there. Indexing them is slower.
 - Videos on network folders are never compressed. Moving, renaming and deleting them in the tree changes the real files. Search data, thumbnails and bins are kept on the server, and nothing extra is written to your folder except `.kirinuki-trash`.

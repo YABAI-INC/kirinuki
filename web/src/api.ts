@@ -1,19 +1,19 @@
 export type Track = { index: number; codec: string; lang: string; title: string; default: boolean }
-export type Job = { id: number; video_id: number; kind: string; status: string; progress: number; message: string; seconds: number | null; name?: string }
+export type Job = { id: number; video_id: number; kind: string; status: string; progress: number; message: string; seconds: number | null; name?: string; left?: number | null; ends?: number | null }
 export type Video = { id: number; name: string; collection: string; duration: number; size: number; width: number; height: number; codec: string
   added: number; folder_id: number | null; file: string; missing: number; visual: number; subtitles: number; speech: number; screen: number; people: number; tags: string[]; jobs: Record<string, Job>; audio: Track[]; subs: Track[] }
 export type Line = { text: string; source: string; start: number; lang: string; end?: number }
 export type Hit = { video_id: number; name: string; collection: string; start: number; end: number; time: number; duration: number
   photo: boolean; match: number | null; visual: number | null; lines: Line[]; people?: Seen[] }
 export type Seen = { id: number; name: string; face: number }
-export type Person = Seen & { kind: 'real' | 'drawn'; hidden: number; faces: number; videos: number }
+export type Person = Seen & { kind: 'real' | 'drawn'; hidden: number; faces: number; videos: number; folder: number | null; place: number | null }
 export type IndexOpts = { visual: boolean; subtitles: boolean; speech: string; every: number; sensitivity: number; dedupe: boolean; sub_langs: string[]
   people: string; screen: boolean; speech_model: string; speech_task: string; speech_lang: string; audio_track: number | null; compress: boolean; compress_quality: number; photos: boolean }
 export type Stats = { videos: number; seconds: number; bytes: number; indexed: number; index_bytes: number; shots: number; lines: number }
 export type Me = { local: boolean; id: number; name: string; admin: boolean; email: string | null; email_ok: boolean; waiting: boolean; mail: boolean; created: number; used: number; quota: number | null
-  defaults: IndexOpts; compress_uploads: boolean; told: boolean; agreed: boolean; stats: Stats }
+  defaults: IndexOpts; compress_uploads: boolean; compress_quality: number; may_compress: boolean; told: boolean; agreed: boolean; stats: Stats }
 export type Hello = { local: boolean; need_email: boolean; version: string; setup: boolean; signup: 'open' | 'invite' | 'off'; mail: boolean; quota_gb: number
-  compress_uploads: boolean; bucket: boolean; terms: string; operator: string; contact: string; country: string; keep_backups: number }
+  compress_uploads: boolean; user_compress: boolean; bucket: boolean; terms: string; operator: string; contact: string; country: string; keep_backups: number; backups: boolean }
 export type Nle = 'premiere' | 'resolve' | 'finalcut' | 'avid' | 'other'
 export type Link = { connected: boolean; linked: boolean; version: string | null }
 export type Program = { name: string; files: string[]; format: string; how: string }
@@ -61,7 +61,7 @@ const sendPiece = (id: string, at: number, data: Blob, on: (sent: number) => voi
   x.open('PATCH', `/api/uploads/${id}?at=${at}`); x.setRequestHeader('x-kirinuki', '1'); x.timeout = 600_000
   x.upload.onprogress = e => on(e.loaded)
   x.onload = () => { let d: any = null; try { d = JSON.parse(x.responseText) } catch { /* an answer from something in between */ } if (x.status < 300 && d) ok(d.at); else bad(new ApiError(x.status, d?.detail ?? `Upload failed (${x.status})`)) }
-  x.onerror = x.ontimeout = () => bad(new ApiError(0, 'The connection dropped')); x.onabort = () => bad(stop.reason); x.onloadend = () => stop.removeEventListener('abort', end)
+  x.onerror = x.ontimeout = () => bad(new ApiError(0, 'Connection lost')); x.onabort = () => bad(stop.reason); x.onloadend = () => stop.removeEventListener('abort', end)
   stop.addEventListener('abort', end); x.send(data)
 })
 export type Sent = { id?: number; have?: { id: number; name: string; collection: string } }
@@ -76,7 +76,7 @@ export async function uploadFile(file: File, collection: string, opts: IndexOpts
     try { at = await sendPiece(id, at, file.slice(at, at + PIECE), n => on(Math.min(1, (at + n) / file.size), false), stop); wait = 1000 } catch (e) {
       if (stop.aborted) throw stop.reason
       if (!passing(e) && !(e instanceof ApiError && e.status === 409)) throw e
-      await file.slice(at, at + 1).arrayBuffer().catch(() => { throw new Error('The file can no longer be read on this computer') })
+      await file.slice(at, at + 1).arrayBuffer().catch(() => { throw new Error('The local file can no longer be read') })
       on(at / file.size, true); await pause(wait, stop); wait = Math.min(30_000, wait * 2)
       at = (await patiently(() => api<{ at: number }>('GET', `/uploads/${id}`))).at
     }
@@ -111,10 +111,15 @@ export const ago = (t: number | null) => {
   const s = Date.now() / 1000 - t
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : new Date(t * 1000).toLocaleDateString()
 }
+/** A length of time that is only an estimate, so no finer than that */
+export const roughly = (s: number) => {
+  const m = Math.ceil(s / 60), h = Math.round(m / 60)
+  return s < 60 ? 'less than 1 min' : m < 60 ? `about ${m} min` : m < 600 ? `about ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : h < 48 ? `about ${h} h` : `about ${Math.round(h / 24)} days`
+}
 export const when = (t: number) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 export const face = (id: number) => `/api/faces/${id}`
 export const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
 export const bytes = (b: number) => b > 1e9 ? `${(b / 1e9).toFixed(b > 1e11 ? 0 : 1)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(0)} MB` : `${Math.round(b / 1e3)} KB`
-export const errorText = (e: unknown) => e instanceof TypeError ? 'Kirinuki cannot be reached' : e instanceof Error ? e.message : 'Something went wrong'
+export const errorText = (e: unknown) => e instanceof TypeError ? 'Cannot connect to the Kirinuki server' : e instanceof Error ? e.message : 'An unexpected error occurred'
 /** Release names carry tags in brackets that bury the title. */
 export const tidy = (s: string) => (/\s/.test(s) ? s : s.replace(/[._]/g, ' ').replace(/\s(1080p|720p|2160p|BDRip|WEB)\b.*$/i, '')).replace(/\[[^\]]*\]|\((?:BD|WEB|1080p|720p)[^)]*\)/gi, ' ').replace(/\s+/g, ' ').trim() || s

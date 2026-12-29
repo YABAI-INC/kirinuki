@@ -130,9 +130,6 @@ def backup():
         tmp.unlink(missing_ok=True)
     for f in sorted(folder.glob("kirinuki-*.db"))[:-settings.get("keep_backups")]:
         f.unlink()
-    for f in folder.glob("before-upgrade-*.db"):  # these hold people's data too, so they do not stay for good
-        if time.time() - f.stat().st_mtime > 30 * 86400:
-            f.unlink()
     log.info("Backed up the database to %s", out.name)
     return out
 
@@ -160,6 +157,7 @@ def tidy():
     if config.SMTP:  # somebody who never confirmed their email has nothing to lose, and frees the name; without email an admin decides
         run("DELETE FROM users WHERE waiting=1 AND created<?", now - 7 * 86400)
     for folder, pattern, age in ((config.DATA / "cache", "tmp-*", 86400),
+                                 (config.DATA / "backups", "before-upgrade-*.db", 30 * 86400),  # these hold people's data too, so they do not stay for good
                                  (config.DATA / "cache" / "edit", "*/*", 7 * 86400)):
         for f in folder.glob(pattern) if folder.exists() else ():
             if f.is_file() and now - f.stat().st_mtime > age:
@@ -170,16 +168,18 @@ def upkeep(stop):
     """Runs on its own thread for as long as the app does."""
     import httpx
 
-    from . import bucket, files, jobs, library, news, uploads
+    from . import bucket, files, jobs, library, news, people, uploads
     scanned = time.time()
-    while not stop.wait(60 if not backups() else 600):
+    while not stop.wait(60 if settings.get("backups") and not backups() else 600):
         try:
             tidy()
             uploads.tidy()
             files.sweep()
             bucket.sweep()
+            for u in rows("SELECT DISTINCT user_id u FROM videos WHERE faces_twice=1"):
+                people.again(u["u"])
             made = [b["at"] for b in backups() if b["name"].startswith("kirinuki-")]
-            if time.time() - max(made, default=0) > 86400:
+            if settings.get("backups") and time.time() - max(made, default=0) > 86400:
                 backup()
             try:
                 news.daily()

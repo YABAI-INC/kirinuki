@@ -1,8 +1,8 @@
 /* What a search can start from besides words: a moment in a video, a picture, people, or the results of an earlier search. */
-import { ReactNode, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, clock, errorText, face, Hit, Person, plural, Seen, thumb, tidy } from './api'
 import { Icon } from './icons'
-import { attempt, Modal, Range, Text, Thumb } from './ui'
+import { attempt, Modal, Range, Text, Thumb, useMenu } from './ui'
 
 export type Face = { kind: string; box: [number, number, number, number] }
 export type Picture = { url: string; wide: number; tall: number; faces: Face[] | null; face: number | null }
@@ -18,7 +18,7 @@ export const ask = (q: Partial<Query>) => { dispatchEvent(new CustomEvent('kirin
 /** Made smaller here, so that a photo from a phone does not have to be sent whole. */
 export async function readPicture(f: Blob): Promise<Picture> {
   let b: ImageBitmap
-  try { b = await createImageBitmap(f) } catch { throw new Error('That file is not a picture this browser can open') }
+  try { b = await createImageBitmap(f) } catch { throw new Error('This image format is not supported by your browser') }
   const by = Math.min(1, 1280 / Math.max(b.width, b.height)), c = document.createElement('canvas')
   c.width = Math.max(1, Math.round(b.width * by)); c.height = Math.max(1, Math.round(b.height * by))
   const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height); b.close()
@@ -38,14 +38,14 @@ export function Given({ q, change, weight, setWeight, every, setEvery }: { q: Qu
   const faces = async () => { await attempt(async () => { const f = await api<Face[]>('POST', '/search/faces', { picture: p!.url }); change({ picture: { ...p!, faces: f, face: f.length === 1 ? 0 : null } }) }) }
   if (!q.like && !p && !q.who.length && !q.within) return null
   return <div className="given">
-    {q.like && <div className="item"><img src={thumb(q.like.video_id, q.like.time, 160)} alt="" /><span>Looks like {tidy(q.like.name)}<small>at {clock(q.like.time)}</small></span><Off what="Stop comparing with this shot" go={() => change({ like: undefined })} /></div>}
-    {p && <div className="item"><img src={p.url} alt="Your picture" /><span>{p.face !== null ? 'Has this person' : 'Looks like your picture'}
-      {p.faces === null ? <button type="button" className="link" onClick={faces}>Look for a person in it instead</button> : !p.faces.length ? <small>No face found in it</small>
-        : <span className="faces">{p.faces.map((f, i) => <button type="button" key={i} aria-pressed={p.face === i} aria-label={`Face ${i + 1}`} title="Search for this person" onClick={() => change({ picture: { ...p, face: p.face === i ? null : i } })}><Cut p={p} f={f} /></button>)}</span>}</span><Off what="Remove the picture" go={() => change({ picture: undefined })} /></div>}
-    {(q.like || p && p.face === null) && q.text && <Range label="Words or picture" value={weight} set={setWeight} min={0.05} max={0.95} step={0.05} show={n => `${Math.round((1 - n) * 100)}% words`} />}
-    {q.who.map(w => <div className="item" key={w.id}><img src={face(w.face)} alt="" /><span>{w.name || 'Unnamed'}</span><Off what={`Stop looking for ${w.name || 'this person'}`} go={() => change({ who: q.who.filter(x => x.id !== w.id) })} /></div>)}
-    {q.who.length > 1 && <label className="field"><span>Shots with</span><select value={every ? 'all' : 'any'} onChange={e => setEvery(e.target.value === 'all')}><option value="all">all of them together</option><option value="any">any of them</option></select></label>}
-    {q.within && <div className="item"><span>Only within {plural(q.within.clips.length, 'clip')}<small>{q.within.about}</small></span><Off what="Search everywhere again" go={() => change({ within: undefined })} /></div>}
+    {q.like && <div className="item"><img src={thumb(q.like.video_id, q.like.time, 160)} alt="" /><span>Similar to {tidy(q.like.name)}<small>at {clock(q.like.time)}</small></span><Off what="Remove this reference shot" go={() => change({ like: undefined })} /></div>}
+    {p && <div className="item"><img src={p.url} alt="Reference image" /><span>{p.face !== null ? 'Contains this person' : 'Similar to your image'}
+      {p.faces === null ? <button type="button" className="link" onClick={faces}>Search for a person in this image</button> : !p.faces.length ? <small>No face detected</small>
+        : <span className="faces">{p.faces.map((f, i) => <button type="button" key={i} aria-pressed={p.face === i} aria-label={`Face ${i + 1}`} title="Search for this person" onClick={() => change({ picture: { ...p, face: p.face === i ? null : i } })}><Cut p={p} f={f} /></button>)}</span>}</span><Off what="Remove the image" go={() => change({ picture: undefined })} /></div>}
+    {(q.like || p && p.face === null) && q.text && <Range label="Text and image weighting" value={weight} set={setWeight} min={0.05} max={0.95} step={0.05} show={n => `${Math.round((1 - n) * 100)}% text`} />}
+    {q.who.map(w => <div className="item" key={w.id}><img src={face(w.face)} alt="" /><span>{w.name || 'Unnamed'}</span><Off what={`Remove ${w.name || 'this person'}`} go={() => change({ who: q.who.filter(x => x.id !== w.id) })} /></div>)}
+    {q.who.length > 1 && <label className="field"><span>Must contain</span><select value={every ? 'all' : 'any'} onChange={e => setEvery(e.target.value === 'all')}><option value="all">all of these people</option><option value="any">any of these people</option></select></label>}
+    {q.within && <div className="item"><span>Limited to {plural(q.within.clips.length, 'clip')}<small>{q.within.about}</small></span><Off what="Remove this limit" go={() => change({ within: undefined })} /></div>}
   </div>
 }
 
@@ -53,10 +53,10 @@ export function ChoosePeople({ who, set, close }: { who: Seen[]; set: (w: Seen[]
   const [all, setAll] = useState<Person[] | null>(null), [name, setName] = useState(''), [err, setErr] = useState(''), on = new Set(who.map(w => w.id))
   useEffect(() => { api<{ people: Person[] }>('GET', '/people').then(r => setAll(r.people), e => setErr(errorText(e))) }, [])
   const shown = all?.filter(p => p.name.toLowerCase().includes(name.toLowerCase()))
-  return <Modal title="Shots with these people" close={close} wide>{err && <p className="error">{err}</p>}
-    {all?.length === 0 ? <div className="empty"><p>Nobody has been found in your videos yet. On the People page you can have faces looked for.</p><a className="button" href="#/people" onClick={close}>Open People</a></div>
+  return <Modal title="Filter by people" close={close} wide>{err && <p className="error">{err}</p>}
+    {all?.length === 0 ? <div className="empty"><p>No people have been detected yet. Start face detection on the People page.</p><a className="button" href="#/people" onClick={close}>Open People</a></div>
       : <><Text label="Name" type="search" autoFocus value={name} set={setName} /><ul className="heads">{shown?.map(p => <li key={p.id}><button aria-pressed={on.has(p.id)} onClick={() => set(on.has(p.id) ? who.filter(w => w.id !== p.id) : [...who, { id: p.id, name: p.name, face: p.face }])}><Thumb src={face(p.face)} /><span className="name">{p.name || 'Unnamed'}</span><small>{plural(p.faces, 'shot')}</small></button></li>)}</ul></>}
-    <div className="actions"><span>{who.length > 0 && `${who.length} chosen`}</span><a className="button" href="#/people" onClick={close}>Name people</a><button className="primary" onClick={close}>Done</button></div></Modal>
+    <div className="actions"><span>{who.length > 0 && `${who.length} selected`}</span><a className="button" href="#/people" onClick={close}>Manage people</a><button className="primary" onClick={close}>Done</button></div></Modal>
 }
 
 /** Takes a picture that is dropped or pasted anywhere on the search page. */
@@ -70,7 +70,13 @@ export function usePicture(on: boolean, take: (p: Picture) => void) {
   }, [on])
   return read
 }
-export const PictureButton = ({ read, children }: { read: (l: FileList | null) => void; children: ReactNode }) => {
-  const box = useRef<HTMLInputElement>(null)
-  return <><button type="button" title="Search with a picture. You can also paste or drop one." onClick={() => box.current!.click()}><Icon name="picture" />{children}</button><input ref={box} hidden type="file" accept="image/*" onChange={e => { read(e.target.files); e.target.value = '' }} /></>
+/** What a search can have besides words. The file box stays outside the menu, which is gone by the time a file is chosen. */
+export function AddMenu({ read, people }: { read: (l: FileList | null) => void; people: () => void }) {
+  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), file = useRef<HTMLInputElement>(null)
+  useMenu(box, open, setOpen)
+  const pick = (f: () => void) => () => { setOpen(false); f() }
+  return <span className="menu-at" ref={box}><button type="button" aria-label="Add search criteria" title="Add an image or people to the search" aria-expanded={open} aria-controls="add-menu" onClick={() => setOpen(!open)}><Icon name="add" /></button>
+    {open && <div id="add-menu" className="dropdown adds"><button type="button" className="quiet" onClick={pick(() => file.current!.click())}><Icon name="picture" /><span>Search Image<small>Find shots visually similar to an image. Pasting and drag and drop are also supported.</small></span></button>
+      <button type="button" className="quiet" onClick={pick(people)}><Icon name="people" /><span>People<small>Find shots that contain specific people</small></span></button></div>}
+    <input ref={file} hidden type="file" accept="image/*" onChange={e => { read(e.target.files); e.target.value = '' }} /></span>
 }

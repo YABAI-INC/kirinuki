@@ -12,6 +12,7 @@ from . import models, people, quant
 from .db import one, rows
 
 _cache, _lock = OrderedDict(), threading.Lock()
+progress = {}  # user -> what their running search is doing, for the page to show
 KEEP = 6  # people whose index stays in memory
 STOP = set("a an and are as at be by for from has he her his in is it its of on or she that the their they this to was "
            "were will with who what where when how i you we me my your do does did s t".split())
@@ -26,7 +27,8 @@ def _index(user_id):
             _cache.move_to_end(user_id)
             return old if now else None
         parts = {}
-        for vid, at in now.items():
+        for n, (vid, at) in enumerate(now.items()):
+            progress[user_id] = dict(what="load", done=n, total=len(now))
             if old and old["have"].get(vid) == at:
                 parts[vid] = old["parts"][vid]
             elif r := one("SELECT * FROM visual WHERE video_id=?", vid):
@@ -61,10 +63,16 @@ def _shot_at(ix, video, t):
     return a + max(0, int(np.searchsorted(ix["spans"][a:b, 0], t + .02, side="right")) - 1) if b > a else None
 
 
-def _likeness(ix, wanted):
+def _likeness(ix, wanted, user_id):
     """How well every picture fits. `wanted` is [(vector, weight)]. Pictures are far more alike among themselves than any is to words, so
     before several wishes are added up, each is measured by how much it tells pictures apart."""
-    all = [(np.concatenate([quant.scores(q, p["matrix"]) for p in ix["parts"].values()]), w) for q, w in wanted]
+    all, n = [], len(ix["parts"])
+    for k, (q, w) in enumerate(wanted):
+        part = []
+        for i, p in enumerate(ix["parts"].values(), 1):
+            part.append(quant.scores(q, p["matrix"]))
+            progress[user_id] = dict(what="search", done=(k * n + i) // len(wanted), total=n)
+        all.append((np.concatenate(part), w))
     if len(all) == 1:
         return all[0][0]
     return sum(w * (s - s.mean()) / max(1e-6, s.std()) for s, w in all)
@@ -114,6 +122,23 @@ def _dialogue(user_id, query, allowed, sources, mode, limit):
     return found[:limit]
 
 
+def _joined(out, h, o, count):
+    """Adds a clip to the better ones it is close to, if there are any. It can close the gap between two of them, which then become one."""
+    def near(a, b):
+        start, end = min(a["start"], b["start"]), max(a["end"], b["end"])
+        return a["video_id"] == b["video_id"] and max(a["start"], b["start"]) - min(a["end"], b["end"]) <= o["merge"] and end - start <= o["max_len"]
+
+    mine = h
+    while other := next((x for x in out if x is not mine and near(x, mine)), None):
+        keep, drop = (other, h) if mine is h else sorted((mine, other), key=lambda x: -x["score"])
+        keep.update(start=min(keep["start"], drop["start"]), end=max(keep["end"], drop["end"]), lines=keep["lines"] + drop["lines"])
+        if drop is not h:
+            out[:] = [x for x in out if x is not drop]
+            count[h["video_id"]] -= 1
+        mine = keep
+    return mine is not h
+
+
 def options(o):
     def num(k, d, lo, hi):
         return min(hi, max(lo, float(o.get(k) if o.get(k) is not None else d)))
@@ -121,7 +146,7 @@ def options(o):
                 speech=bool(o.get("speech", True)), screen=bool(o.get("screen", True)), limit=int(num("limit", 24, 1, 200)), pool=400,
                 min_len=num("min_len", 0, 0, 1e4), max_len=num("max_len", 1e4, 0, 1e4),
                 w_visual=num("w_visual", 1, 0, 1), w_dialogue=num("w_dialogue", 1, 0, 1),
-                per_video=int(num("per_video", 0, 0, 100)), merge=num("merge", 0, 0, 30),
+                per_video=int(num("per_video", 0, 0, 100)), merge=num("merge", 0, 0, 600),
                 people=[int(i) for i in o.get("people") or []][:50], everyone=o.get("people_mode") != "any", w_picture=num("w_picture", .5, 0, 1),
                 within=[(int(v), float(a), float(b)) for v, a, b in (o.get("within") or [])[:2000]],
                 folders=[int(i) for i in o.get("folders") or []], tags=[str(t) for t in o.get("tags") or []][:50],
@@ -205,7 +230,7 @@ def search(user_id, query, o, like=None, picture=None, face=None):
                 q /= np.linalg.norm(q)
             wanted.append((q, 1 - share if wanted else 1))
         if wanted:
-            vis = [h for h in _visual(ix, _likeness(ix, wanted), allowed, o, only) if h["shot"] != itself]
+            vis = [h for h in _visual(ix, _likeness(ix, wanted, user_id), allowed, o, only) if h["shot"] != itself]
         elif fit and not query.strip():  # nothing but people: where they are seen best
             order = sorted((i for i in fit if only[i] and ix["shot_vid"][i] in allowed and o["min_len"] <= ix["spans"][i, 1] - ix["spans"][i, 0] <= o["max_len"]), key=lambda i: -fit[i][0])
             vis = [dict(video_id=int(ix["shot_vid"][i]), start=float(ix["spans"][i, 0]), end=float(ix["spans"][i, 1]), time=float(fit[i][1]), visual=float(fit[i][0]), shot=int(i)) for i in order[:o["pool"]]]
@@ -253,11 +278,7 @@ def search(user_id, query, o, like=None, picture=None, face=None):
 
     out, count = [], {}
     for h in sorted(hits.values(), key=lambda h: -h["score"]):
-        near = o["merge"] and next((x for x in out if x["video_id"] == h["video_id"] and h["start"] <= x["end"] + o["merge"]
-                                    and h["end"] >= x["start"] - o["merge"]), None)
-        if near:
-            near.update(start=min(near["start"], h["start"]), end=max(near["end"], h["end"]))
-            near["lines"] += h["lines"]
+        if o["merge"] and _joined(out, h, o, count):
             continue
         if len(out) >= o["limit"]:
             break

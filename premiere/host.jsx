@@ -146,7 +146,7 @@ var kirinuki = (function () {
         }
         s = app.project.activeSequence;
         if (!s && !app.project.createNewSequenceFromClips) {  // before 14.0.2
-            throw new Error('This version of Premiere cannot make a sequence for you. The clips are in the Kirinuki bin. Open or make a sequence, then try again.');
+            throw new Error('This version of Premiere cannot create a sequence automatically. The clips are in the Kirinuki bin. Open or make a sequence, then try again.');
         }
         if (!s) {
             // Premiere copies the new sequence's settings from the clip it is made from, then the clip is taken out again.
@@ -190,7 +190,7 @@ var kirinuki = (function () {
                 before = a.mode === 'empty' ? sounds(s, d) : '';
                 if (a.mode === 'insert') { s.videoTracks[v].insertClip(items[i], at); } else { s.videoTracks[v].overwriteClip(items[i], at); }
                 if (a.mode === 'empty' && sounds(s, d) !== before) {
-                    throw new Error('Premiere put the sound on another audio track than A' + (d + 1) + '. Press Ctrl+Z (Cmd+Z) if it replaced something.');
+                    throw new Error('Premiere placed the audio on a track other than A' + (d + 1) + '. Press Ctrl+Z (Cmd+Z) if it replaced something.');
                 }
             }
             c = null;

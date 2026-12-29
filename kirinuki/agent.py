@@ -104,7 +104,7 @@ def sheet(tiles: list[Tile] = Body(embed=True), columns: int = Body(4), u=Helper
     """One picture of many moments: tiles of {video_id, time, label}."""
     tiles, columns = tiles[:48], min(8, max(1, columns))
     if not tiles:
-        raise HTTPException(400, "Nothing to show")
+        raise HTTPException(400, "No clips to display")
     w = 1536 // columns // 2 * 2
     h = w * 9 // 16 // 2 * 2
     paths = [video(t.video_id, u)["path"] for t in tiles]
@@ -124,7 +124,7 @@ def strips(rows: list[Pick] = Body(embed=True), frames: int = Body(6), u=Helper)
     """One picture with a row per clip {video_id, start, end, label}, showing how each develops."""
     rows, frames = rows[:8], min(12, max(2, frames))
     if not rows:
-        raise HTTPException(400, "Nothing to show")
+        raise HTTPException(400, "No clips to display")
     w = 1536 // frames // 2 * 2
     h = w * 9 // 16 // 2 * 2
     jobs = []
@@ -160,7 +160,7 @@ def _work(p, handles, format, lang, u):
     v = video(p.video_id, u)
     end = min(p.end, v["duration"])
     if not p.start < end or end - p.start > 600:
-        raise HTTPException(400, f"Bad range for {v['name']}: clips must be inside the video and up to 10 minutes long")
+        raise HTTPException(400, f"Invalid range for {v['name']}: clips must be inside the video and up to 10 minutes long")
     return v, p.start, end, min(30, max(0, handles)), format, main_audio(v, lang), str(p.label)[:200], u
 
 
@@ -310,7 +310,7 @@ async def premiere_run(action: str = Body(), args: dict = Body({}), timeout: flo
     try:
         im = await run_in_threadpool(lambda: Image.open(io.BytesIO(base64.b64decode(r["png"]))).convert("RGB"))
     except (KeyError, TypeError, ValueError, OSError):
-        raise HTTPException(502, "The picture could not be read. The panel may be out of date; install it again.")
+        raise HTTPException(502, "The frame could not be read. The panel may be outdated; reinstall it.")
     im.thumbnail((1280, 1280))
     return _jpeg(im)
 

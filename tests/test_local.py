@@ -52,7 +52,8 @@ def test_only_the_owner_gets_in(mine):
         assert (mine["folder"] / "running.json").stat().st_mode & 0o77 == 0
     s = owner(mine).get("/api/local").json()
     assert s["open"] and not s["share"]
-    assert not owner(mine).get("/api/me").json()["compress_uploads"]
+    me = owner(mine).get("/api/me").json()
+    assert me["compress_uploads"] and me["may_compress"]
 
 
 def test_starting_it_again_only_opens_a_window(mine):

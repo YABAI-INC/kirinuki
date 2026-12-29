@@ -67,17 +67,17 @@ def _plan(s, u, top):
     flt, here = _filters(s["videos_only"]), None
     quota = library.usage(u)[1] if not s["folder_id"] else None
     if s["mode"] != "up" and not u["admin"] and not s["videos_only"]:
-        raise HTTPException(403, "Only videos can be brought into your uploads")
+        raise HTTPException(403, "Only videos can be imported into your uploads")
     known = one("SELECT count(*) n FROM videos WHERE user_id=? AND folder_id IS ? AND substr(path,1,?)=?", u["id"], s["folder_id"], len(str(top)) + 1, f"{top}/")["n"]
     here = _here(top, s["videos_only"])
     if known and not here:
-        raise HTTPException(409, "This folder looks empty, although it should hold videos. Is its drive connected? Nothing was changed.")
+        raise HTTPException(409, "This folder appears empty although it should contain videos. Check that its drive is connected. No changes were made.")
     there = _there(s, flt) if s["deletes"] or quota is not None or s["mode"] == "both" else None
     if s["mode"] != "up" and there is not None:
         new = sum(max(0, n - here.get(p, 0)) for p, n in there.items())
         used = library.usage(u)[0]
         if quota is not None and used + new > quota:
-            raise HTTPException(413, f"This does not fit in your {quota / 1e9:.0f} GB of storage")
+            raise HTTPException(413, f"This exceeds your quota of {quota / 1e9:.0f} GB")
         if _free(top) < new + 2e9:
             raise HTTPException(507, "There is not enough free space for this on the server")
     stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-sync"
@@ -95,7 +95,7 @@ def _plan(s, u, top):
         work = storage.folder() / "bisync" / str(s["id"])
         work.mkdir(parents=True, exist_ok=True)
         if s["primed"] and (not here or not there):
-            raise HTTPException(409, "One side is suddenly empty. Nothing was changed. If that is right, delete this sync and make it again.")
+            raise HTTPException(409, "One location is unexpectedly empty. No changes were made. If this is intended, remove this sync and create it again.")
         return ["bisync", near, far, "--workdir", str(work), "--resilient", "--recover", "--max-lock", "10m", "--conflict-resolve", "newer", "--conflict-loser", "num",
                 "--max-delete", "25", "--backup-dir1", bin_here, "--backup-dir2", bin_there, *([] if s["primed"] else ["--resync", "--resync-mode", "newer"]), *common]
     src, dst, keep = (near, far, bin_there) if s["mode"] == "up" else (far, near, bin_here)
@@ -103,7 +103,7 @@ def _plan(s, u, top):
         return ["copy", src, dst, "--update", "--backup-dir", keep, *common]
     a, b = (here, there) if s["mode"] == "up" else (there, here)
     if b and not a:
-        raise HTTPException(409, "The side to copy from is empty. Nothing was changed.")
+        raise HTTPException(409, "The source location is empty. No changes were made.")
     gone = len(set(b) - set(a))
     if gone > max(10, len(b) // 4) and s["ok"] is not None:
         raise HTTPException(409, f"{gone} of {len(b)} files would be deleted, which looks like a mistake. Nothing was changed. If it is right, delete this sync and make it again.")
@@ -125,7 +125,7 @@ def _go(sid):
             root.writable()
         top = root.at(s["path"])
         if not top.is_dir():
-            raise HTTPException(409, "The folder is not there. Is its drive connected?")
+            raise HTTPException(409, "The folder was not found. Check that its drive is connected.")
         storage.ready(s["connection_id"])
         if s["last_at"] is None and s["mode"] != "down":
             storage.call(s["connection_id"], "mkdir", f"s:{s['remote']}")
@@ -136,7 +136,7 @@ def _go(sid):
         if s["mode"] == "both":
             run("UPDATE syncs SET primed=1 WHERE id=?", sid)
         if s["mode"] != "up":
-            me["state"] = "Looking for new videos"
+            me["state"] = "Scanning for new videos"
             files._dirs.pop((u["id"], root.id), None)
             r = library.scan(root.key, forget=s["mode"] == "both" or bool(s["deletes"]), user_id=u["id"])
             if r["added"]:
@@ -179,7 +179,7 @@ def _run(s, args, me):
         log.warning("Sync %d ended with code %d: %s", s["id"], p.returncode, " | ".join(tail[-5:]))
         raise HTTPException(502, storage.plain("\n".join(tail)))
     n, d = last.get("transfers", 0), last.get("deletes", 0)
-    return (f"Copied {n} {'file' if n == 1 else 'files'}" if n else "Nothing had changed") + (f", removed {d}" if d else "")
+    return (f"Copied {n} {'file' if n == 1 else 'files'}" if n else "No changes") + (f", removed {d}" if d else "")
 
 
 def begin(sid):
@@ -213,7 +213,7 @@ def due():
 def _mine(sid, u):
     s = one("SELECT * FROM syncs WHERE id=? AND user_id=?", sid, u["id"])
     if not s:
-        raise HTTPException(404, "No such sync")
+        raise HTTPException(404, "Sync not found")
     return s
 
 
@@ -223,7 +223,7 @@ def _checked(mode, every, videos_only, u):
     if every and not 5 <= every <= 10080:
         raise HTTPException(400, "Choose between 5 minutes and a week")
     if not u["admin"] and mode != "up" and not videos_only:
-        raise HTTPException(403, "Only videos can be brought into your uploads")
+        raise HTTPException(403, "Only videos can be imported into your uploads")
 
 
 @api.post("")
@@ -237,14 +237,14 @@ def make(root: int = Body(), path: str = Body(""), connection: int = Body(), rem
         r.writable()
     top, far = r.at(path), storage.clean_remote(remote)
     if not top.is_dir():
-        raise HTTPException(404, "That folder is not there")
+        raise HTTPException(404, "Folder not found")
     if c["kind"] in ("smb", "s3") and not far:
-        raise HTTPException(400, "Choose a folder on the service")
+        raise HTTPException(400, "Select a remote folder")
     rel = r.rel(top)
     for s in rows("SELECT path FROM syncs WHERE user_id=? AND folder_id IS ? AND connection_id=?", u["id"], r.key, connection):
         a, b = s["path"] + "/" if s["path"] else "", rel + "/" if rel else ""
         if a.startswith(b) or b.startswith(a):
-            raise HTTPException(409, "This folder, or one around or inside it, is already synced with that connection")
+            raise HTTPException(409, "This folder, or a parent or subfolder of it, is already synced with this connection")
     sid = run("INSERT INTO syncs(user_id,folder_id,path,connection_id,remote,mode,deletes,videos_only,every) VALUES(?,?,?,?,?,?,?,?,?)", u["id"], r.key, rel,
               connection, far, mode, int(deletes and mode != "both"), int(videos_only), every).lastrowid
     begin(sid)
@@ -258,7 +258,7 @@ def change(sid: int, mode: str | None = Body(None), deletes: bool | None = Body(
                videos_only=int(s["videos_only"] if videos_only is None else videos_only))
     _checked(new["mode"], new["every"], new["videos_only"], u)
     if busy(sid):
-        raise HTTPException(409, "It is syncing right now. Stop it first.")
+        raise HTTPException(409, "A sync is in progress. Stop it first.")
     if new["mode"] != "up":
         files.Root(s["folder_id"] or 0, u).writable()
     same = (new["mode"], new["videos_only"]) == (s["mode"], s["videos_only"])

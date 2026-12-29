@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
-from . import accounts, admin, agent, auth, bins, bucket, care, clips, config, editors, exports, files, hw, jobs, library, local, machines, models, news, ops, panel, people, play, remote, review, search, storage, sync, uploads, watch as watching
+from . import accounts, admin, agent, auth, bins, bucket, care, clips, config, editors, exports, files, hw, jobs, library, local, machines, models, news, ops, panel, people, play, remote, review, search, storage, sync, update, uploads, watch as watching
 from .agent import video
 from .db import db, one, rows, run, tx
 from .ops import log
@@ -29,6 +29,7 @@ async def life(app):
     jobs.recover()
     run("UPDATE jobs SET status='queued' WHERE status='held'")  # the app stopped while files were being moved
     files.settle_uploads()
+    files.settle_rights()
     if n := library.renew():
         log.info("%s videos are indexed again, for the network this version searches with", n)
     uploads.tidy(starting=True)
@@ -43,6 +44,7 @@ async def life(app):
         work += [lambda: (models.embed_text("warm up"), search.warm()), hw.state]  # a new driver is checked now, not on the first click
     for f in work:
         threading.Thread(target=f, daemon=True).start()
+    threading.Thread(target=update.tidy, daemon=True).start()
     watching.Watcher(stop).start()
     watch = threading.Thread(target=play.players.look, daemon=True)
     watch.start()
@@ -196,8 +198,8 @@ def reindex(videos: list[int] = Body(), kinds: list[str] = Body(), opts: dict = 
     o.update({k: True for k in kinds if k in ("visual", "subtitles", "screen", "compress")})
     if "speech" in kinds:
         o["speech"] = "always"
-    if "compress" in kinds and not (u["admin"] and all(video(i, u)["folder_id"] for i in videos)):
-        raise HTTPException(403, "Uploads are compressed by themselves" if u["admin"] else "Only an admin can compress linked files")
+    if "compress" in kinds and not u["admin"] and not (library.may_compress(u) and all(video(i, u)["folder_id"] is None for i in videos)):
+        raise HTTPException(403, "Only administrators can compress linked files" if library.may_compress(u) else "Only administrators can change compression")
     for i in videos:
         video(i, u)
         library.enqueue(i, o, [k for k in kinds if k in library.KINDS])
@@ -221,7 +223,7 @@ def link(path: str = Body(), opts: dict = Body({}), u=Admin):
 def rescan(fid: int, u=User):
     f = one("SELECT connection_id FROM folders WHERE id=? AND user_id=?", fid, u["id"])
     if fid and not f:
-        raise HTTPException(404, "No such folder")
+        raise HTTPException(404, "Folder not found")
     files._dirs.pop((u["id"], fid), None)
     if f and f["connection_id"]:
         return dict(id=fid, task=storage.look(fid, u))
@@ -249,20 +251,28 @@ def queue(u=User):
                                               "WHERE v.user_id=? GROUP BY status", u["id"])}
     # The switch is for everybody's work, so an admin has to know whether anybody has any
     waiting = one("SELECT count(*) n FROM jobs WHERE status IN('queued','running')")["n"] if u["admin"] else 0
-    return dict(paused=jobs.paused(), pausable=waiting > 0, counts=count, jobs=rows(
+    listed = rows(
         "SELECT j.*,v.name FROM jobs j JOIN videos v ON v.id=j.video_id WHERE v.user_id=? "
         "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'error' THEN 2 ELSE 3 END, "
         "status='queued' AND kind='compress', status='queued' AND kind IN('people','screen'), status='queued' AND kind<>'glance', "  # the order they are taken in
-        "CASE WHEN status='queued' THEN j.created ELSE 0 END, CASE WHEN status='queued' THEN j.id ELSE -j.id END LIMIT 200", u["id"]))
+        "CASE WHEN status='queued' THEN j.created ELSE 0 END, CASE WHEN status='queued' THEN j.id ELSE -j.id END LIMIT 1000", u["id"])
+    ahead = jobs.forecast() if count.get("queued") or count.get("running") else {}
+    for j in listed:
+        left, end, sure = ahead.get(j["id"], (None, 0, False))
+        j.update(left=left, ends=end if sure else None)
+    mine = [ahead[r["id"]] for r in jobs.of_user(u["id"], "AND status IN('queued','running')") if r["id"] in ahead] if ahead else []
+    # `exact` is False when something could not be estimated, so it takes at least this long
+    return dict(paused=jobs.paused(), pausable=waiting > 0, counts=count, jobs=listed,
+                left=max((m[1] for m in mine), default=None), exact=all(m[2] for m in mine))
 
 
 @app.post("/api/jobs/{action}")
 def job_action(action: str, ids: list[int] = Body([], embed=True), u=User):
     if action in ("pause", "resume"):
         if not u["admin"]:
-            raise HTTPException(403, "Only an admin can pause the queue")
+            raise HTTPException(403, "Only administrators can pause the queue")
         if action == "pause" and not one("SELECT 1 FROM jobs WHERE status IN('queued','running')"):
-            raise HTTPException(409, "There is nothing to pause")
+            raise HTTPException(409, "No tasks are running or queued")
         jobs.pause(action == "pause")
     elif action == "front":
         first = one("SELECT min(created) c FROM jobs WHERE status='queued'")["c"] or 0
@@ -278,16 +288,18 @@ def job_action(action: str, ids: list[int] = Body([], embed=True), u=User):
                 run("UPDATE jobs SET created=? WHERE id=? AND status='queued'", at, i)
     elif action in ("cancel", "retry"):
         want = ("queued", "running") if action == "cancel" else ("error", "cancelled")
-        # Compressing uploads is how the service affords their space, so only an admin can call it off
-        fixed = action == "cancel" and not u["admin"]
+        # Compressing uploads is how the service affords their space, so only those who can choose it can call it off
+        fixed = action == "cancel" and not library.may_compress(u)
         if fixed and ids and all(one("SELECT 1 FROM jobs j JOIN videos v ON v.id=j.video_id WHERE j.id=? AND kind='compress' AND folder_id IS NULL AND v.user_id=?", i, u["id"]) for i in ids):
-            raise HTTPException(403, "Compressing uploads cannot be turned off")
-        for j in rows("SELECT j.id,status,kind,folder_id FROM jobs j JOIN videos v ON v.id=j.video_id WHERE v.user_id=?", u["id"]):
-            if j["status"] in want and (not ids or j["id"] in ids) and not (fixed and j["kind"] == "compress" and j["folder_id"] is None):
-                if action == "cancel":
-                    jobs.cancel(j["id"])
-                else:
-                    jobs.retry(j["id"])
+            raise HTTPException(403, "Upload compression cannot be disabled")
+        ids = set(ids)
+        with tx():
+            for j in rows("SELECT j.id,status,kind,folder_id FROM jobs j JOIN videos v ON v.id=j.video_id WHERE v.user_id=?", u["id"]):
+                if j["status"] in want and (not ids or j["id"] in ids) and not (fixed and j["kind"] == "compress" and j["folder_id"] is None):
+                    if action == "cancel":
+                        jobs.cancel(j["id"])
+                    else:
+                        jobs.retry(j["id"])
     else:
         raise HTTPException(404)
     jobs.wake()
@@ -303,6 +315,13 @@ def do_search(query: str = Body(""), options: dict = Body({}), like: dict | None
         return search.search(u["id"], query[:500], options, like, picture, face)
     except (KeyError, TypeError, ValueError) as e:
         raise HTTPException(400, f"The search options could not be read: {e}")
+    finally:
+        search.progress.pop(u["id"], None)
+
+
+@app.get("/api/search/progress")
+def search_progress(u=Helper):
+    return search.progress.get(u["id"])
 
 
 @app.post("/api/search/faces")
@@ -311,7 +330,7 @@ def faces_in(picture: str = Body(embed=True), u=Helper):
     try:
         return [dict(kind=k, box=[round(float(v), 4) for v in box]) for k, box, _ in people.in_picture(search._picture(picture))]
     except ValueError as e:
-        raise HTTPException(400, f"The picture could not be read: {e}")
+        raise HTTPException(400, f"The image could not be read: {e}")
 
 
 @app.get("/api/videos/{vid}/lines")
@@ -335,7 +354,7 @@ def clip(vid: int, start: float, end: float, format: str = "mp4", height: int = 
          download: bool = False, prepare: bool = False, fps: float = 0, loud: bool = False, pattern: str = "", search: str = "", u=Helper):
     v = video(vid, u)
     if v["missing"] and not os.path.exists(v["path"]):
-        raise HTTPException(409, "The file of this video is not here. Upload it, or link the folder it is in.")
+        raise HTTPException(409, "The source file of this video is not available. Upload it, or link the folder that contains it.")
     if format not in clips.EXPORTS:
         raise HTTPException(400, "Unknown format")
     if not 0 < end - start <= 600:

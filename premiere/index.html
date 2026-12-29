@@ -3,30 +3,30 @@
 <header><b>Kirinuki</b><span id="state" class="off" role="status">Connecting</span></header>
 
 <section id="join" hidden>
-  <p id="joinText">Link this copy of Premiere to your Kirinuki account.</p>
+  <p id="joinText">Connect this installation of Premiere Pro to your Kirinuki account.</p>
   <p id="code" hidden></p>
-  <label>Kirinuki's address<input id="url" spellcheck="false"></label>
+  <label>Server address<input id="url" spellcheck="false"></label>
   <button id="connect" class="main">Connect</button>
 </section>
 
 <main id="main" hidden>
   <nav><button data-tab="find" aria-pressed="true">Search</button><button data-tab="bins" aria-pressed="false">Bins</button><button data-tab="log" aria-pressed="false">Activity</button></nav>
   <section id="find">
-    <form id="form"><input id="text" placeholder="Describe a scene or a line" aria-label="Search"><button class="main">Search</button></form>
-    <div class="row"><label class="check"><input type="checkbox" id="visual" checked>Picture</label><label class="check"><input type="checkbox" id="spoken">Dialogue</label></div>
+    <form id="form"><input id="text" placeholder="Visual description or dialogue" aria-label="Search"><button class="main">Search</button></form>
+    <div class="row"><label class="check"><input type="checkbox" id="visual" checked>Visuals</label><label class="check"><input type="checkbox" id="spoken">Dialogue</label></div>
   </section>
   <section id="bins" hidden><select id="bin" aria-label="Bin"></select></section>
   <section id="how">
     <div class="row">
-      <label>Put clips<select id="mode"><option value="empty">On a free track</option><option value="insert">Insert, push the rest</option><option value="overwrite">Overwrite</option><option value="bin">In the project only</option></select></label>
-      <label>Spare each side<select id="handles"><option value="0">None</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="5">5 s</option></select></label>
+      <label>Placement<select id="mode"><option value="empty">On an empty track</option><option value="insert">Insert (ripple)</option><option value="overwrite">Overwrite</option><option value="bin">Import to project only</option></select></label>
+      <label>Handles (each side)<select id="handles"><option value="0">None</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="5">5 s</option></select></label>
       <label>Format<select id="format"><option value="h264">H.264</option><option value="prores">ProRes</option></select></label>
     </div>
     <p id="said" role="status"></p>
     <ol id="hits"></ol>
   </section>
   <section id="log" hidden>
-    <label class="check"><input type="checkbox" id="edit" checked>Let AI assistants and the Kirinuki web page change this project. When off, they can only look.</label>
+    <label class="check"><input type="checkbox" id="edit" checked>Allow AI assistants and the Kirinuki web interface to modify this project. When off, access is read-only.</label>
     <ol id="done"></ol>
     <p><span id="who"></span> <button id="leave">Disconnect</button></p>
   </section>

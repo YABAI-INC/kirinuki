@@ -100,7 +100,7 @@ class Playing:
         with self.lock:
             self.seen, self.want = time.monotonic(), n
             if not self.dir.is_dir():
-                raise HTTPException(410, "This player was closed")
+                raise HTTPException(410, "This playback session has ended")
             if self.file(n).exists():
                 return self.file(n)
             if not self.running() or not self.first <= n <= self.newest() + 4:
@@ -109,7 +109,7 @@ class Playing:
         ends = time.monotonic() + 60
         while time.monotonic() < ends:
             if not self.dir.is_dir():
-                raise HTTPException(410, "This player was closed")
+                raise HTTPException(410, "This playback session has ended")
             over = not self.running()  # asked first: the last piece can appear just before the end
             if self.file(n).exists():
                 return self.file(n)
@@ -126,12 +126,12 @@ class Playing:
                     said = (self.dir / "problem.txt").read_text("utf-8", "replace")[-300:]
                     if len(self.paths) == 1 or self.newest() >= self.first:
                         log.warning("Playing video %s stopped: %s", self.v["id"], said)
-                        raise HTTPException(500, "This video could not be converted for playing")
+                        raise HTTPException(500, "This video could not be transcoded for playback")
                     self.paths = self.paths[1:]
                     self.start(n)
                     mine = self.run
             time.sleep(0.05)
-        raise HTTPException(504, "The server is too busy to play this right now")
+        raise HTTPException(504, "The server is too busy to start playback")
 
 
 class Players:
@@ -152,7 +152,7 @@ class Players:
                 mine = sorted((k for k in self.open if k[0] == uid), key=lambda k: self.open[k].seen)
                 drop += [self.open.pop(k) for k in mine[:-1]]  # two at a time each
                 if sum(x.running() for x in self.open.values()) >= MOST:
-                    raise HTTPException(503, "Too many people are watching at the moment. Try again in a few minutes.")
+                    raise HTTPException(503, "The limit for simultaneous playback has been reached. Try again in a few minutes.")
                 p = self.open[uid, tab] = Playing(uid, key, v, *how)
                 return p
         finally:
@@ -254,7 +254,7 @@ def details(vid: int, u=User):
     try:
         d = media.describe(v["path"])
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        raise HTTPException(409, "The file cannot be read at the moment. Its drive or network folder may be disconnected.")
+        raise HTTPException(409, "The file cannot be read. Its drive or network folder may be disconnected.")
     f = Path(v["path"])
     main = next(iter(d["video"]), {})
     sound = {t["codec"] for t in d["audio"][:1]}
@@ -300,7 +300,7 @@ def original(vid: int, download: bool = False, u=User):
     """The file as it is stored, in parts if the browser asks for parts."""
     f = Path(video(vid, u)["path"])
     if not f.is_file():
-        raise HTTPException(409, "The file is not available at the moment")
+        raise HTTPException(409, "The file is not available")
     head = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(f.name)}"} if download else None
     return FileResponse(f, media_type=MIME.get(f.suffix.lower(), "application/octet-stream"), headers=head)
 
@@ -315,7 +315,7 @@ def ask(videos: list[int] = Body(embed=True, min_length=1, max_length=10000), u=
     picks = [mine[i] for i in dict.fromkeys(videos) if i in mine]
     here = [r for r in picks if os.path.isfile(r["path"])]
     if not here:
-        raise HTTPException(409, "None of these files is available at the moment")
+        raise HTTPException(409, "None of these files are available")
     with _guard:
         for k in [k for k, t in _tickets.items() if t[2] < time.time()]:
             del _tickets[k]

@@ -20,7 +20,7 @@ Download from [Releases](https://github.com/YABAI-INC/kirinuki/releases). Python
 | macOS 14 and later, Apple silicon | `Kirinuki-…-mac.dmg` | Drag it to Applications. The first time, allow it under **System Settings, Privacy & Security** |
 | Linux, x86-64 or ARM | `Kirinuki-…-linux-….tar.gz` | Extract it and run `./install.sh`, or start `./kirinuki` where it is |
 
-The first time, it fetches the network it searches with: 0.5 GB, or 1.6 GB if your graphics card can run the larger one. Faces, text on screen and speech fetch theirs when you first turn them on. After that it works offline.
+The first time, it fetches the network it searches with: 0.5 GB, or 1.6 GB if your graphics card can run the larger one. Faces, on-screen text and speech fetch theirs when you first turn them on. After that it works offline. Later versions install from inside the app, under **Admin, Server, Updates**.
 
 Add a folder, wait for the first results, and search. Your files stay where they are and are not changed.
 
@@ -28,8 +28,8 @@ Add a folder, wait for the first results, and search. Your files stay where they
 
 **Search**
 - Describe a shot in your own words, use a picture, or find more like one you have
-- Subtitles, speech (written down on your computer) and text on screen, in many languages
-- People: it groups faces, real or drawn, and you name them. Then search for one person, or two together
+- Subtitles, speech (transcribed on your computer) and on-screen text, in many languages
+- People: it groups faces, real or drawn, and you name them. It merges groups that are clearly one person, asks about those that might be, one by one or all at once, and every merge can be undone. You can drag people together, into your own order and into folders. Then search for one person, or two together
 - Photos as well as video
 - Leave things out, set lengths, search inside results, filter by folder, tag or person
 
@@ -41,7 +41,7 @@ Add a folder, wait for the first results, and search. Your files stay where they
 **Keep a library**
 - Folders are watched for new files, and moved files are recognised
 - Network folders, NAS, and cloud storage, shown in place or kept in sync. [How](docs/STORAGE.md)
-- Statistics, a check for missing and damaged files, and search data you can pack up and take to another computer
+- Statistics, a check for missing and damaged files, and an index you can export and take to another computer
 
 **Work with others**
 - Accounts, invitations, limits, and more machines that share the work. [Hosting](docs/HOSTING.md)

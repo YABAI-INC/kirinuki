@@ -17,13 +17,14 @@ A clip is written as `VIDEO@START-END`, in seconds. Every command that prints cl
 | `list`, `stats` | What is in the library |
 | `add`, `upload` | Index folders where they are, or send files to a server |
 | `folders`, `scan`, `relink` | Watched folders, looking for changes, and telling it where a folder went |
-| `queue`, `wait` | What it is working on; pause, resume, retry; wait until it is done |
+| `queue`, `wait` | What it is working on and about how long it will take; pause, resume, retry; wait until it is done |
 | `export`, `timeline`, `place` | Save clips, make a timeline file, or put clips in the open Premiere Pro or Resolve |
 | `frame`, `text`, `tag` | One picture, the subtitles or speech of a video, tags |
-| `verify`, `pack`, `unpack` | Check the files, and take the search data to another computer |
+| `verify`, `pack`, `unpack` | Check the files, and take the index data to another computer |
 | `login`, `logout` | Use a Kirinuki elsewhere from now on |
 | `shell` | Type one command after the other |
 | `quit` | Close the one on this computer |
+| `update` | Install the newest version while the app is closed. `--check` only says whether there is one |
 
 `--help` after a command lists all its options, `--json` makes it print data for programs, and `--server` uses another Kirinuki once.
 

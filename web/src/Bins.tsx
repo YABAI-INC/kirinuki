@@ -14,9 +14,9 @@ function All() {
   useEffect(() => { api<Bin[]>('GET', '/bins').then(setBins, e => setErr(errorText(e))) }, [])
   return <><header className="head"><h1>Bins</h1><span>{bins && plural(bins.length, 'bin')}</span><div className="tools"><button className="primary" onClick={() => setMaking(true)}>New bin</button></div></header>
     {err && <p className="error">{err}</p>}
-    {bins?.length === 0 && <div className="empty"><p>Bins hold the clips you want to keep. Select results on the Search page and choose Add to bin. Then trim them, download them together or send them all to your editing program.</p></div>}
+    {bins?.length === 0 && <div className="empty"><p>Bins collect clips for trimming, export or transfer to an editing application. To add clips, select search results and choose Add to bin.</p></div>}
     <ul className="grid" style={{ '--cols': 4 } as React.CSSProperties}>{bins?.map(b => <li key={b.id} className="card"><a className="shot" href={`#/bins/${b.id}`} aria-label={`Open ${b.name}`}>{b.cover !== null && <Thumb src={thumb(b.cover, b.cover_at!)} />}<span className="len">{clock(b.seconds)}</span></a>
-      <div className="meta"><a className="name" href={`#/bins/${b.id}`}>{b.name}</a><small>{plural(b.clips, 'clip')}, made {ago(b.created)}</small></div></li>)}</ul>
+      <div className="meta"><a className="name" href={`#/bins/${b.id}`}>{b.name}</a><small>{plural(b.clips, 'clip')}, created {ago(b.created)}</small></div></li>)}</ul>
     {making && <Modal title="New bin" close={() => setMaking(false)}><Form button="Create" send={async () => { const b = await api<{ id: number }>('POST', '/bins', { name }); location.hash = `#/bins/${b.id}` }}><Text label="Name" required autoFocus maxLength={80} value={name} set={setName} /></Form></Modal>}</>
 }
 
@@ -37,9 +37,9 @@ function Open({ id, editor }: { id: number; editor: Editor | null }) {
   return <><header className="head"><a href="#/bins">Bins</a><h1>{bin.name}</h1><span>{plural(clips.length, 'clip')}, {clock(clips.reduce((s, x) => s + x.end - x.start, 0))}</span>
     <div className="tools"><button onClick={() => setModal('name')}>Rename</button><button onClick={() => setModal('delete')}>Delete bin</button><button disabled={!clips.length} onClick={() => setModal('share')}>Review link</button><ExportButton editor={editor} name={bin.name} picks={picks} />
       <SendButton className="primary" editor={editor} name={bin.name} picks={picks} /></div></header>
-    {!clips.length && <p className="empty">This bin is empty. Add clips from the <a href="#/search">Search</a> page.</p>}
+    {!clips.length && <p className="empty">This bin is empty. Add clips from <a href="#/search">Search</a>.</p>}
     {clips.length > 0 && <div className="selection"><label><input type="checkbox" checked={sel.size === clips.length} onChange={e => setSel(new Set(e.target.checked ? clips.map(k => k.id) : []))} />{sel.size ? `${sel.size} selected` : 'Select all'}</label>
-      <button disabled={!sel.size} onClick={() => attempt(async () => { await Promise.all([...sel].map(k => api('DELETE', `/bins/${id}/clips/${k}`))); setSel(new Set()); await load() })}>Take out</button></div>}
+      <button disabled={!sel.size} onClick={() => attempt(async () => { await Promise.all([...sel].map(k => api('DELETE', `/bins/${id}/clips/${k}`))); setSel(new Set()); await load() })}>Remove from bin</button></div>}
     <ol className="table order">{clips.map((k, i) => <li key={k.id} draggable onDragStart={() => setDrag(i)} onDragOver={e => e.preventDefault()} onDrop={() => { if (drag !== null) move(drag, i); setDrag(null) }} className={drag === i ? 'dragged' : ''}>
       <input type="checkbox" aria-label={`Select clip ${i + 1}`} checked={sel.has(k.id)} onChange={e => setSel(s => { const n = new Set(s); e.target.checked ? n.add(k.id) : n.delete(k.id); return n })} />
       <output>{i + 1}</output><button className="shot" onClick={() => setOpen(i)} aria-label={`Play clip ${i + 1}`}><Thumb src={thumb(k.video_id, k.time, 240)} /></button>
@@ -51,5 +51,5 @@ function Open({ id, editor }: { id: number; editor: Editor | null }) {
       keep={async (start, end) => { await api('PATCH', `/bins/${id}/clips/${c.id}`, { start, end }); await load() }} />}
     {modal === 'share' && <ShareBin id={id} close={() => { setModal(''); load() }} />}
     {modal === 'name' && <Modal title="Rename bin" close={() => setModal('')}><Form button="Save" send={async () => { await api('PATCH', `/bins/${id}`, { name }); await load(); setModal('') }}><Text label="Name" required autoFocus maxLength={80} value={name} set={setName} /></Form></Modal>}
-    {modal === 'delete' && <Confirm title={`Delete ${bin.name}?`} button="Delete bin" close={() => setModal('')} go={async () => { await api('DELETE', `/bins/${id}`); location.hash = '#/bins' }}><p>The videos stay in your library.</p></Confirm>}</>
+    {modal === 'delete' && <Confirm title={`Delete ${bin.name}?`} button="Delete bin" close={() => setModal('')} go={async () => { await api('DELETE', `/bins/${id}`); location.hash = '#/bins' }}><p>The source videos remain in your library.</p></Confirm>}</>
 }

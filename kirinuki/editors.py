@@ -70,7 +70,7 @@ def _check(picks, handles, format):
 def bundle(u, picks, name, to, format, handles):
     """A zip file with numbered clips, timeline files and what to do with them"""
     if to not in TO or format not in clips.EDIT:
-        raise HTTPException(400, "Unknown program or format")
+        raise HTTPException(400, "Unknown application or format")
     _check(picks, handles, format)
     tmp, made, here = clips.CACHE / f"tmp-{uuid.uuid4().hex}", [], []
     tmp.mkdir()
@@ -90,7 +90,7 @@ def bundle(u, picks, name, to, format, handles):
     except BaseException as e:
         out.unlink(missing_ok=True)
         if isinstance(e, RuntimeError):
-            raise HTTPException(500, f"A clip could not be made: {e}")
+            raise HTTPException(500, f"A clip could not be created: {e}")
         raise
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -115,9 +115,9 @@ def on_this_computer(request: Request, picks: list[agent.Pick] = Body(), to: str
     """For somebody whose editing program runs beside Kirinuki: nothing to extract, and with `originals` no new clips either, as the timeline
     then points at the videos themselves."""
     if to not in TO or format and format not in clips.EDIT:
-        raise HTTPException(400, "Unknown program or format")
+        raise HTTPException(400, "Unknown application or format")
     if not agent._beside(u):
-        raise HTTPException(403, "Only for programs on the computer Kirinuki runs on")
+        raise HTTPException(403, "Only available for applications on the computer that runs Kirinuki")
     format = format or TO[to][2]
     _check(picks, handles, "h264" if originals else format)
     made, here = [], []
@@ -129,7 +129,7 @@ def on_this_computer(request: Request, picks: list[agent.Pick] = Body(), to: str
             try:
                 f, i, o = clips.edit_file(v, a, b, handles, format, agent.main_audio(v, audio_lang), str(p.label)[:200])
             except RuntimeError as e:
-                raise HTTPException(500, f"A clip could not be made: {e}")
+                raise HTTPException(500, f"A clip could not be created: {e}")
             length = min(v["duration"], b + handles) - max(0, a - handles)
         made.append(_facts(v, str(hw.editor_path(f)), i, o, p.note[:80] or plain(str(p.label or v["name"])), p.note, length))
         here.append(f)
@@ -193,7 +193,7 @@ def script(url):
 def install(request: Request, to: str = Body(embed=True), u=Depends(auth.admin)):
     """Puts the panel or script in its place, for Kirinuki as a program on the same computer"""
     if to not in programs(request, u)["install"]:
-        raise HTTPException(404, "This can only be installed from Kirinuki on the same computer")
+        raise HTTPException(404, "Installation is only possible on the computer that runs Kirinuki")
     url = auth.base_url(request)
     try:
         if to == "premiere":
@@ -204,7 +204,7 @@ def install(request: Request, to: str = Body(embed=True), u=Depends(auth.admin))
         (d / "Kirinuki.py").write_text(script(url), "utf-8")
         return dict(path=str(d))
     except (OSError, subprocess.SubprocessError) as e:
-        raise HTTPException(500, f"It could not be installed: {e}")
+        raise HTTPException(500, f"Installation failed: {e}")
 
 
 @api.get("/editors/resolve.zip")

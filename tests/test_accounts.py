@@ -157,7 +157,7 @@ def test_nothing_works_until_the_email_is_confirmed(boss, monkeypatch):
     # an address somebody already confirmed: the newcomer is told nothing, its owner is
     twin = fresh()
     ok(twin.post("/api/signup", json=dict(name="twin", password=PW, agree=True, email="NEWT@example.com")))
-    assert twin.get("/api/me").json()["waiting"] and "called newt" in sent.pop()[2]
+    assert twin.get("/api/me").json()["waiting"] and "existing account: newt" in sent.pop()[2]
 
     # changing it later: the old address keeps working until the new one is confirmed
     assert ok(c.patch("/api/me", json=dict(email="later@example.com", password=PW)))["confirm"] == "later@example.com"
@@ -368,7 +368,7 @@ def test_suspending_and_deleting(boss, sample):
     assert boss.patch(f"/api/users/{mine}", json=dict(admin=False)).status_code == 400
     assert c.get("/api/admin").status_code == 401 and join("plain").get("/api/admin").status_code == 403
     done = [a["action"] for a in boss.get("/api/admin").json()["activity"]]
-    assert {"Suspended", "Let back in", "Account deleted", "Failed sign-in"} <= set(done)
+    assert {"Suspended a user", "Reactivated a user", "Account deleted", "Failed sign-in"} <= set(done)
 
 
 def test_backup_and_restore(boss, tmp_path):
@@ -378,6 +378,7 @@ def test_backup_and_restore(boss, tmp_path):
     old.write_bytes(b"x"), new.write_bytes(b"x")
     os.utime(old, (1, 1))
     names = [b["name"] for b in ok(boss.post("/api/admin/backup")) if b["name"].startswith("kirinuki-")]
+    ops.tidy()
     assert not old.exists() and new.exists()  # copies made before upgrades hold people's data too
     new.unlink()
     f = tmp_path / "b.db"
@@ -463,3 +464,24 @@ class Dead:
 
     def poll(self):
         return self.returncode
+
+
+def test_daily_backups_can_be_turned_off(boss, monkeypatch):
+    from kirinuki import bucket, files, news, uploads
+    made = []
+    monkeypatch.setattr(ops, "backups", lambda: [])
+    monkeypatch.setattr(ops, "backup", lambda: made.append(1))
+    for where, what in ((news, "daily"), (uploads, "tidy"), (files, "sweep"), (bucket, "sweep")):
+        monkeypatch.setattr(where, what, lambda *a: None)
+
+    class Once:
+        n = 0
+
+        def wait(self, seconds):
+            self.n += 1
+            return self.n > 1
+    for on in (False, True):
+        ok(boss.post("/api/admin/settings", json=dict(values=dict(backups=on))))
+        assert boss.get("/api/hello").json()["backups"] is on
+        ops.upkeep(Once())
+        assert len(made) == on

@@ -1,5 +1,6 @@
 """Who is asking: passwords, sessions, one-time links, and keys for programs that act for a person."""
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
@@ -32,6 +33,34 @@ def address(request: Request):
     return request.client.host if request.client else ""
 
 
+def _gateway():
+    """The router, or in Docker and WSL the computer around us. Visitors from anywhere can seem to come from there."""
+    try:
+        with open("/proc/net/route") as f:
+            return {str(ipaddress.ip_address(int(x[2], 16).to_bytes(4, "little"))) for x in map(str.split, list(f)[1:]) if x[1] == "00000000"}
+    except (OSError, ValueError, IndexError):
+        return set()
+
+
+def near(request: Request):
+    """Whether a visitor is certainly on the server's own network: every address the request came through is a private one. When in
+    doubt they are not: a tunnel or web server on this computer hides where people really are, unless it says so."""
+    came = [address(request), *(x for h in ("x-forwarded-for", "x-real-ip", "cf-connecting-ip", "true-client-ip") for v in request.headers.getlist(h) for x in v.split(","))]
+    if any(h in request.headers for h in ("forwarded", "via")) and len(came) == 1:
+        return False
+    try:
+        at = [ipaddress.ip_address(x.strip().split("%")[0]) for x in came]
+    except ValueError:
+        return False
+    at = [getattr(a, "ipv4_mapped", None) or a for a in at]
+    return all(home(a) for a in at) and not {str(a) for a in at} & _gateway()
+
+
+def home(a):
+    """An address of a home or office network, and not this computer itself or one with a special meaning"""
+    return a.is_private and not (a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved)
+
+
 # ---- people
 def _good_password(password, name=""):
     if len(password) < 8:
@@ -39,7 +68,7 @@ def _good_password(password, name=""):
     if len(password) > 200:
         raise HTTPException(400, "Password can be up to 200 characters")
     if password.lower() in {"password", "12345678", "123456789", "qwertyuiop", "kirinuki", name.lower()}:
-        raise HTTPException(400, "That password is too easy to guess")
+        raise HTTPException(400, "This password is too common")
     with _hashing:
         return _ph.hash(password)
 
@@ -60,7 +89,7 @@ def matches(kept, password):
 def clean_email(email):
     email = (email or "").strip()
     if email and (len(email) > 200 or not re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+", email)):
-        raise HTTPException(400, "That does not look like an email address")
+        raise HTTPException(400, "Invalid email address")
     return email or None
 
 
@@ -81,7 +110,7 @@ def create_user(name, password, admin=False, email=None, first=False, waiting=Fa
         if first and one("SELECT 1 FROM users"):
             raise HTTPException(409, "This app has already been set up. Sign in instead.")
         if one("SELECT 1 FROM users WHERE name=?", name):
-            raise HTTPException(409, "That name is taken")
+            raise HTTPException(409, "This name is already in use")
         return run("INSERT INTO users(name,pw,admin,email,waiting) VALUES(?,?,?,?,?)", name, pw, int(admin), email, int(waiting)).lastrowid
 
 
@@ -102,9 +131,9 @@ def check(name, password, ip=""):
     if u is None:
         for limit, k in ((_pair, (key, ip)), (_name, key), (_address, ip)):
             limit.add(k)
-        raise HTTPException(401, "Wrong name, email or password")
+        raise HTTPException(401, "Incorrect user name, email address or password")
     if not u["active"]:
-        raise HTTPException(403, "This account is suspended. Ask an admin.")
+        raise HTTPException(403, "This account is suspended. Contact an administrator.")
     _pair.clear((key, ip))
     return u
 
@@ -140,7 +169,7 @@ def _touch(table, r):
 
 def _user(r):
     if not r["active"]:
-        raise HTTPException(403, "This account is suspended. Ask an admin.")
+        raise HTTPException(403, "This account is suspended. Contact an administrator.")
     return dict(r)
 
 
@@ -156,13 +185,13 @@ def arriving(kirinuki_session: str | None = Cookie(None)):
 
 def current(u=Depends(arriving)):
     if u["waiting"]:
-        raise HTTPException(403, "Confirm your email first")
+        raise HTTPException(403, "Verify your email address first")
     return u
 
 
 def admin(u=Depends(current)):
     if not u["admin"]:
-        raise HTTPException(403, "Only an admin can do that")
+        raise HTTPException(403, "Administrator rights are required")
     return u
 
 
@@ -198,7 +227,7 @@ def helper(authorization: str | None = Header(None), kirinuki_session: str | Non
 
 def panel(u=Depends(helper)):
     if u.get("kind") not in ("premiere", "resolve"):
-        raise HTTPException(403, "Only a panel in an editing program can do that")
+        raise HTTPException(403, "This request is only available to editing application panels")
     return u
 
 
@@ -220,7 +249,7 @@ def make_link(kind, hours, user_id=None, token=None, **data):
 def read_link(kind, token):
     r = one("SELECT * FROM links WHERE token=? AND kind=? AND expires>?", digest(token or ""), kind, time.time())
     if not r:
-        raise HTTPException(400, "This link has expired or was already used. Ask for a new one.")
+        raise HTTPException(400, "This link has expired or has already been used. Request a new one.")
     return dict(r, data=json.loads(r["data"]))
 
 
@@ -228,7 +257,7 @@ def use_link(kind, token):
     """Read it and make sure nobody can use it again, even at the same moment."""
     r = read_link(kind, token)
     if not run("DELETE FROM links WHERE token=?", r["token"]).rowcount:
-        raise HTTPException(400, "This link was already used. Ask for a new one.")
+        raise HTTPException(400, "This link has already been used. Request a new one.")
     return r
 
 

@@ -17,7 +17,7 @@ import webbrowser
 VERSION = "3.0.0"
 URL = "http://localhost:8765"  # written by Kirinuki when it packs this file
 KEPT = os.path.join(os.path.expanduser("~"), ".kirinuki", "resolve.json")
-SAY = dict(status="Read the project", timeline="Read the timeline", frame="Looked at the playhead", place="Placed clips", mark="Added markers")
+SAY = dict(status="Read the project", timeline="Read the timeline", frame="Captured the frame at the playhead", place="Placed clips", mark="Added markers")
 
 
 class Problem(Exception):
@@ -171,19 +171,19 @@ class Editor:
                 continue
             name = os.path.basename(f.get("file") or "")
             if not f.get("url") or not re.search(r"\.(mp4|mov)$", name, re.I):
-                raise Problem("A clip has no file that can be fetched")
+                raise Problem("A clip has no downloadable file")
             f["path"] = os.path.join(folder, name)
             if not os.path.exists(f["path"]):
                 os.makedirs(folder, exist_ok=True)
                 part = f["path"] + ".part"
                 status, why = self.server.ask("GET", f["url"], timeout=600, file=part)
                 if status != 200:
-                    raise Problem(why or "The clip could not be fetched")
+                    raise Problem(why or "The clip could not be downloaded")
                 os.replace(part, f["path"])
 
     def place(self, a):
         if a.get("mode", "empty") != "empty" and a.get("at") != "bin":
-            raise Problem("Resolve lets scripts add clips to free space only. Under Existing clips, choose to leave them alone.")
+            raise Problem("Resolve only allows scripts to add clips to empty tracks. Under Existing clips, select Preserve.")
         self.fetch(a["files"])
         p = self.project()
         pool = p.GetMediaPool()
@@ -218,7 +218,7 @@ class Editor:
         if not t:
             t = pool.CreateEmptyTimeline("Kirinuki selects")
             if not t:
-                raise Problem("Resolve could not make a timeline. Make one and try again.")
+                raise Problem("Resolve could not create a timeline. Create one and try again.")
             p.SetCurrentTimeline(t)
             created = t.GetName()
         fps, zero = self.rate(t), t.GetStartFrame()
@@ -245,7 +245,7 @@ class Editor:
         busy = {i for k in ("video", "audio") for i, _, x, y in self.items(t, k) if y > a and x < b}
         locked = {i for k in ("video", "audio") for i in range(1, t.GetTrackCount(k) + 1) if hasattr(t, "GetIsTrackLocked") and t.GetIsTrackLocked(k, i)}
         if wanted and wanted in busy | locked:
-            raise Problem("Track %d is not free there" % wanted)
+            raise Problem("Track %d is not empty at that position" % wanted)
         i = wanted or next(i for i in range(1, 1000) if i not in busy | locked)
         for k in ("video", "audio"):
             while t.GetTrackCount(k) < i:
@@ -267,7 +267,7 @@ class Editor:
         """(ok, result)"""
         try:
             if action not in SAY:
-                raise Problem("This script does not know that command. Install the newest one from Kirinuki.")
+                raise Problem("This script does not support that command. Install the current version from Kirinuki.")
             return True, getattr(self, action)(args)
         except Problem as e:
             return False, str(e)
@@ -290,7 +290,7 @@ class Link(threading.Thread):
         while not self.stop.is_set():
             try:
                 if not self.server.key:
-                    self.tell("off", "Not linked. Press Connect.")
+                    self.tell("off", "Not connected. Select Connect.")
                     self.joining.wait()
                     self.joining.clear()
                     if not self.stop.is_set():
@@ -319,11 +319,11 @@ class Link(threading.Thread):
         try:
             status, v = self.server.ask("POST", "/link/start", dict(computer=platform.node(), program="resolve"))
         except (OSError, ValueError):
-            status, v = 0, "Kirinuki cannot be reached at " + self.server.url
+            status, v = 0, "Cannot connect to Kirinuki at " + self.server.url
         if status != 200:
             self.tell("did", v)
             return
-        self.tell("code", "Your browser opens Kirinuki. Check that it shows %s, then confirm.\nIf it does not open, go to %s" % (v["code"], v["url"]))
+        self.tell("code", "Kirinuki opens in your browser. Verify that it shows %s, then confirm.\nIf it does not open, go to %s" % (v["code"], v["url"]))
         webbrowser.open(v["url"])
         ends = time.time() + v["minutes"] * 60
         while time.time() < ends and not self.stop.is_set():
@@ -338,7 +338,7 @@ class Link(threading.Thread):
                 self.server.keep()
                 return
             self.stop.wait(1.5)
-        self.tell("did", "That code has expired. Press Connect again.")
+        self.tell("did", "The code has expired. Select Connect to try again.")
 
 
 def window(link, editor, ui, make):
@@ -346,7 +346,7 @@ def window(link, editor, ui, make):
     disp = make(ui)
     w = disp.AddWindow({"ID": "Kirinuki", "WindowTitle": "Kirinuki", "Geometry": [200, 200, 420, 300]}, [ui.VGroup({"Spacing": 8}, [
         ui.Label({"ID": "State", "Text": "Connecting", "Weight": 0, "WordWrap": True}),
-        ui.HGroup({"Weight": 0}, [ui.LineEdit({"ID": "Url", "Text": link.server.url, "ToolTip": "Where Kirinuki runs"}), ui.Button({"ID": "Connect", "Text": "Connect", "Weight": 0})]),
+        ui.HGroup({"Weight": 0}, [ui.LineEdit({"ID": "Url", "Text": link.server.url, "ToolTip": "Address of the Kirinuki server"}), ui.Button({"ID": "Connect", "Text": "Connect", "Weight": 0})]),
         ui.CheckBox({"ID": "Edit", "Text": "Allow changes to the timeline", "Checked": True, "Weight": 0}),
         ui.TextEdit({"ID": "Done", "ReadOnly": True}),
         ui.HGroup({"Weight": 0}, [ui.Button({"ID": "Open", "Text": "Open Kirinuki"}), ui.Button({"ID": "Leave", "Text": "Disconnect"})])])])
@@ -418,7 +418,7 @@ def main(names):
             import DaVinciResolveScript
             app = DaVinciResolveScript.scriptapp("Resolve")
     if not app:
-        print("Resolve does not let scripts in. The free edition stopped doing so with version 21.1; use timeline files there.")
+        print("Resolve does not allow external scripts. The free edition stopped doing so with version 21.1; use timeline files there.")
         return
     server = Server()
     link, editor = Link(server), Editor(app, server)

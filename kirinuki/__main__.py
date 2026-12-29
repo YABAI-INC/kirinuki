@@ -33,6 +33,8 @@ for c in ("adduser", "passwd"):
     a.add_argument("--admin", action="store_true")
 s.add_parser("hardware", help="check which graphics hardware paths work")
 s.add_parser("tools", help="serve tools to an assistant over stdio")
+n = s.add_parser("update", help="install the newest version while the app is closed, for example on a machine that only works for a server")
+n.add_argument("--check", action="store_true", help="only say whether there is one")
 c = s.add_parser("connect", help="make the keys that let an assistant and the Premiere panel act for a user")
 c.add_argument("name")
 c.add_argument("--panel", help="folder of the installed Premiere panel")
@@ -88,7 +90,7 @@ elif a.cmd == "worker":
     if a.here or not server:
         worker.main(attached=a.here)
     elif not key:
-        raise SystemExit("A key is needed. An admin of that server can make one under Admin, Hardware.")
+        raise SystemExit("An access key is required. An administrator of the server can create one under Admin, Hardware.")
     elif a.child:
         worker.main(server, key)
     else:
@@ -96,6 +98,25 @@ elif a.cmd == "worker":
 elif a.cmd == "backup":
     from . import ops
     print(f"Saved {ops.backup()}")
+elif a.cmd == "update":
+    import httpx
+    from . import config, news, settings, update
+    try:
+        news.look()
+    except (httpx.HTTPError, ValueError) as e:
+        raise SystemExit(f"The release list could not be retrieved: {e}")
+    new = next(iter(settings.get("news")["newer"]), None)
+    if not new or a.check:
+        raise SystemExit(print(f"Version {new['version']} is out. This is {config.VERSION}." if new else f"This is version {config.VERSION}, the newest one."))
+    if (config.DATA / "running.json").exists():
+        raise SystemExit("Kirinuki is running. Update it under Admin, or stop it first: kirinuki quit")
+    print(f"Installing version {new['version']}")
+    try:
+        update._then = update.prepare(new["version"], new["files"])
+    except (ValueError, OSError, httpx.HTTPError) as e:
+        raise SystemExit(str(e))
+    update.finish()
+    print("Installed." if not update.system.WINDOWS else "It is put in place as soon as this has closed.")
 elif a.cmd == "restore":
     import shutil
     import socket
@@ -123,4 +144,13 @@ else:
     os.environ["KIRINUKI_PORT"] = str(port)
     if host not in ("127.0.0.1", "localhost", "::1") and not os.environ.get("KIRINUKI_URL", "").startswith("https:"):
         print("Warning: other computers can reach this app without encryption, so passwords can be read on the way. See docs/HOSTING.md.")
-    uvicorn.run("kirinuki.main:app", host=host, port=port, log_level="warning", timeout_graceful_shutdown=10)
+    from . import update
+    update.server = uvicorn.Server(uvicorn.Config("kirinuki.main:app", host=host, port=port, log_level="warning", timeout_graceful_shutdown=10))
+    update.again = update.command("serve", *sys.argv[2:])
+    try:
+        update.server.run()
+    except KeyboardInterrupt:
+        pass
+    if not update.server.started:
+        sys.exit(3)
+    update.finish()

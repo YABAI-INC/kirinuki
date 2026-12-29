@@ -27,7 +27,7 @@ KINDS = ("glance", "visual", "speech", "people", "screen", "compress", "subtitle
 def _machine(authorization: str = Header("")):
     r = one("SELECT * FROM workers WHERE token=? AND active=1", auth.digest(authorization.removeprefix("Bearer ")))
     if not r:
-        raise HTTPException(401, "This machine's key is not valid. Make a new one under Admin, Hardware.")
+        raise HTTPException(401, "The key of this worker is not valid. Create a new one under Admin, Hardware.")
     if time.time() - (r["seen"] or 0) > 5:
         run("UPDATE workers SET seen=? WHERE id=?", time.time(), r["id"])
     return dict(r)
@@ -39,7 +39,7 @@ Machine = Depends(_machine)
 def _held(jid, w):
     j = one("SELECT * FROM jobs WHERE id=? AND worker=? AND status='running'", jid, w["id"])
     if not j:
-        raise HTTPException(410, "This task is no longer yours")
+        raise HTTPException(410, "This task has been reassigned")
     run("UPDATE jobs SET lease=? WHERE id=?", time.time() + jobs.LEASE, jid)
     return dict(j)
 
@@ -80,7 +80,7 @@ def claim(kinds: list[str] = Body(), version: str = Body(), about: str = Body(""
 def fetch(jid: int, w=Machine):
     v = one("SELECT path FROM videos WHERE id=?", _held(jid, w)["video_id"])
     if not Path(v["path"]).is_file():
-        raise HTTPException(404, "The file is not there")
+        raise HTTPException(404, "File not found")
     return FileResponse(v["path"])
 
 
@@ -96,7 +96,7 @@ async def _body(request, most):
     async for chunk in request.stream():
         data += chunk
         if len(data) > most:
-            raise HTTPException(413, "That is more than expected")
+            raise HTTPException(413, "The result is larger than expected")
     return bytes(data)
 
 
@@ -107,7 +107,7 @@ async def visual(jid: int, request: Request, w=Machine):
     def save():
         j = _held(jid, w)
         if j["kind"] not in ("visual", "glance"):
-            raise HTTPException(400, "This task is another kind")
+            raise HTTPException(400, "The result does not match the task type")
         try:
             with np.load(io.BytesIO(data), allow_pickle=False) as z:
                 r = {k: z[k] for k in ("shots", "times", "shot_id", "codes")}
@@ -127,9 +127,9 @@ async def visual(jid: int, request: Request, w=Machine):
 def shots(jid: int, w=Machine):
     r = one("SELECT shots,codes,shot_id FROM visual WHERE video_id=?", _held(jid, w)["video_id"])
     if not r:
-        raise HTTPException(409, "The pictures of this video have to be indexed first")
+        raise HTTPException(409, "The visuals of this video must be indexed first")
     out = io.BytesIO()
-    np.savez(out, shots=np.frombuffer(r["shots"], np.float32).reshape(-1, 2), codes=np.frombuffer(r["codes"], np.uint8).reshape(len(r["shot_id"]) // 4, -1))
+    np.savez(out, shots=np.frombuffer(r["shots"], np.float32).reshape(-1, 2), codes=np.frombuffer(r["codes"], np.uint8).reshape(len(r["shot_id"]) // 4, -1), shot_id=np.frombuffer(r["shot_id"], np.uint32))
     return Response(out.getvalue(), media_type="application/octet-stream")
 
 
@@ -151,7 +151,7 @@ def _webp(text):
 def faces(jid: int, found: list[tuple[float, Literal["real", "drawn"], list[float], float, list[float], str]] = Body(embed=True, max_length=50_000), w=Machine):
     j = _held(jid, w)
     if j["kind"] != "people" or any(len(f[2]) != 4 or len(f[4]) != {"real": 128, "drawn": 768}[f[1]] for f in found):
-        raise HTTPException(400, "This task is another kind")
+        raise HTTPException(400, "The result does not match the task type")
     people.save(j["video_id"], [(t, k, np.array(b), s, np.array(v, np.float32), _webp(p)) for t, k, b, s, v, p in found])
 
 
@@ -159,7 +159,7 @@ def faces(jid: int, found: list[tuple[float, Literal["real", "drawn"], list[floa
 def lines(jid: int, source: str = Body(), extra: bool = Body(False), lines: list[tuple[float, float, str, str | None]] = Body(max_length=200_000), w=Machine):
     j = _held(jid, w)
     if source != (j["kind"] if j["kind"] in ("speech", "screen") else "subtitles") or j["kind"] == "compress" or extra != (j["kind"] == "visual"):
-        raise HTTPException(400, "This task is another kind")
+        raise HTTPException(400, "The result does not match the task type")
     jobs.save_lines(j, source, lines, extra)
 
 
@@ -173,12 +173,12 @@ async def piece(jid: int, at: int, request: Request, w=Machine):
 
     def add():
         if _held(jid, w)["kind"] != "compress":
-            raise HTTPException(400, "This task is another kind")
+            raise HTTPException(400, "The result does not match the task type")
         p = _part(jid)
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "wb" if at == 0 else "r+b") as f:  # a piece whose answer got lost is simply written again
             if f.seek(0, 2) < at:
-                raise HTTPException(409, "A piece is missing")
+                raise HTTPException(409, "Part of the result is missing")
             f.seek(at)
             f.write(data)
             f.truncate()
@@ -192,7 +192,7 @@ def swap(jid: int, size: int = Body(embed=True), w=Machine):
     v = one("SELECT * FROM videos WHERE id=?", j["video_id"])
     try:
         if j["kind"] != "compress" or not p.exists() or p.stat().st_size != size:
-            raise HTTPException(409, "The compressed file did not arrive whole")
+            raise HTTPException(409, "The compressed file was received incomplete")
         old, new = json.loads(v["info"]), media.probe(p)
         if abs(new["duration"] - old["duration"]) > 1 or any(len(new[k]) != len(old[k]) for k in ("audio", "subs")):
             raise HTTPException(400, "The compressed file does not match the original")
@@ -225,7 +225,7 @@ def add(request: Request, name: str = Body(embed=True, min_length=1, max_length=
     """The key is shown once. Only its fingerprint is stored."""
     key = "kw_" + secrets.token_urlsafe(32)
     run("INSERT INTO workers(name,token) VALUES(?,?)", name.strip() or "Machine", auth.digest(key))
-    record(u, "Added a machine", name.strip(), auth.address(request))
+    record(u, "Added a worker", name.strip(), auth.address(request))
     return dict(key=key, server=auth.base_url(request))
 
 
@@ -235,5 +235,5 @@ def remove(wid: int, request: Request, u=Admin):
     if r:
         run("UPDATE jobs SET lease=0 WHERE worker=? AND status='running'", wid)
         run("UPDATE workers SET active=0, token=token||id WHERE id=?", wid)
-        record(u, "Removed a machine", r["name"], auth.address(request))
+        record(u, "Removed a worker", r["name"], auth.address(request))
         jobs.wake()

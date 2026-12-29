@@ -96,13 +96,13 @@ def install(u=Admin):
     """Fetch the exact release this was tested with, and refuse it unless it is byte for byte the published one."""
     kind = f"{'osx' if system.MAC else 'windows' if system.WINDOWS else 'linux'}-{dict(x86_64='amd64', amd64='amd64', aarch64='arm64', arm64='arm64').get(platform.machine().lower())}"
     if kind not in SUMS:
-        raise HTTPException(400, "Install rclone 1.70 or later yourself; there is no ready-made copy for this computer")
+        raise HTTPException(400, "No prebuilt rclone package exists for this system. Install rclone 1.70 or later manually.")
     try:
         r = httpx.get(f"https://downloads.rclone.org/v{VERSION}/rclone-v{VERSION}-{kind}.zip", timeout=120, follow_redirects=True).raise_for_status()
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"The download did not work: {e}")
+        raise HTTPException(502, f"The download failed: {e}")
     if hashlib.sha256(r.content).hexdigest() != SUMS[kind]:
-        raise HTTPException(502, "The download was not the expected file, so it was thrown away")
+        raise HTTPException(502, "The download failed verification and was discarded")
     out = config.DATA.resolve() / "bin" / EXE
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
@@ -121,7 +121,7 @@ def conf(cid):
 def command(cid, *args):
     exe = tool()
     if not exe:
-        raise HTTPException(409, "Connections are not set up on this server yet. An admin can do it under Connections.")
+        raise HTTPException(409, "Storage connections are not configured on this server. An administrator can set them up under Connections.")
     return [exe, "--config", str(conf(cid)), "--contimeout", "15s", "--timeout", "60s", "--retries", "2", "--low-level-retries", "4", *args]
 
 
@@ -135,22 +135,22 @@ def call(cid, *args, timeout=45, data=None):
         r = subprocess.run(command(cid, *args), capture_output=True, text=True, timeout=timeout, env=environment(),
                            **(dict(input=data) if data is not None else dict(stdin=subprocess.DEVNULL)))
     except subprocess.TimeoutExpired:
-        raise HTTPException(504, "The service did not answer in time")
+        raise HTTPException(504, "The service did not respond in time")
     if r.returncode:
         raise HTTPException(502, plain(r.stderr))
     return r.stdout
 
 
-SAYS = ((r"LOGON_FAILURE|logon is invalid|unable to authenticate|530 |401 Unauthorized|SignatureDoesNotMatch|InvalidAccessKeyId|bad username", "The user name or password was not accepted"),
+SAYS = ((r"LOGON_FAILURE|logon is invalid|unable to authenticate|530 |401 Unauthorized|SignatureDoesNotMatch|InvalidAccessKeyId|bad username", "The user name or password was rejected"),
         (r"invalid_grant|token expired|expired_access_token|empty token|invalid_client|oauth2:", "The sign-in has expired. Sign in to this service again."),
-        (r"no such host|server misbehaving|name resolution", "No computer with that name was found. Try its IP address, such as 192.168.1.20."),
-        (r"connection refused", "That computer answered, but does not offer this kind of access on that port"),
-        (r"i/o timeout|deadline exceeded|no route to host|network is unreachable|host is down", "Nothing answered at that address. Check that it is switched on, and that a firewall or router lets this through."),
-        (r"BAD_NETWORK_NAME|directory not found|object not found|path_not_found|itemNotFound", "That folder does not exist there"),
-        (r"ACCESS_DENIED|permission denied|403 Forbidden|AccessDenied", "The service refused access to that folder"),
-        (r"host key|knownhosts", "The server's identity has changed. If you expected that, remove the connection and add it again."),
-        (r"storageQuotaExceeded|insufficient_space|quotaLimitReached", "The service has no space left"),
-        (r"max-delete|too many deletes", "Stopped, because an unusual number of files would have been deleted"))
+        (r"no such host|server misbehaving|name resolution", "The host name could not be resolved. Try its IP address, such as 192.168.1.20."),
+        (r"connection refused", "The host responded, but does not offer this service on that port"),
+        (r"i/o timeout|deadline exceeded|no route to host|network is unreachable|host is down", "No response from this address. Check that the device is on and that no firewall or router blocks the connection."),
+        (r"BAD_NETWORK_NAME|directory not found|object not found|path_not_found|itemNotFound", "The remote folder does not exist"),
+        (r"ACCESS_DENIED|permission denied|403 Forbidden|AccessDenied", "The service denied access to this folder"),
+        (r"host key|knownhosts", "The server's identity has changed. If this is expected, remove the connection and add it again."),
+        (r"storageQuotaExceeded|insufficient_space|quotaLimitReached", "The storage quota of the service is exhausted"),
+        (r"max-delete|too many deletes", "Stopped because an unusually large number of files would have been deleted"))
 
 
 def plain(text):
@@ -159,28 +159,32 @@ def plain(text):
             return words
     last = [x for x in text.strip().splitlines() if x.strip()]
     line = re.sub(r"^\S+ \S+ [A-Z]+ ?: ", "", last[-1]) if last else "no reason was given"
-    return f"The service answered: {line[:200]}"
+    return f"The service returned: {line[:200]}"
 
 
 # ---- who may connect to what
 def allowed(u):
     if u["admin"]:
         return [*CLOUDS, *SERVERS]
-    return {"off": [], "cloud": [*CLOUDS], "public": [*CLOUDS, "smb", "sftp", "ftp"], "any": [*CLOUDS, *SERVERS]}[settings.get("storage")]
+    return {"off": [], "cloud": [*CLOUDS], "public": [*CLOUDS, "smb", "sftp", "ftp"], "near": [*CLOUDS, "smb", "sftp", "ftp"], "any": [*CLOUDS, *SERVERS]}[settings.get("storage")]
 
 
-def _address(host, u):
-    """What to connect to. People who are not admins must not reach machines on the server's own network through the app, so for
-    them the name is looked up and checked here, and the address that was checked is the one that is used."""
+def _address(host, u, near=False):
+    """What to connect to. People who are not admins must not reach machines on the server's own network through the app from outside,
+    so for them the name is looked up and checked here, and the address that was checked is the one that is used. `near`: they are on
+    that network themselves, where they could reach the machine without us."""
     if u["admin"] or settings.get("storage") == "any":
         return host
     try:
         found = {x[4][0] for x in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
     except OSError:
-        raise HTTPException(400, "No computer with that name was found")
-    good = [a for a in found if ipaddress.ip_address(a.split("%")[0]).is_global]
+        raise HTTPException(400, "The host name could not be resolved")
+    at = {a: ipaddress.ip_address(a.split("%")[0]) for a in found}
+    good = [a for a, ip in at.items() if ip.is_global or near and auth.home(getattr(ip, "ipv4_mapped", None) or ip)]
     if not good or len(good) != len(found):
-        raise HTTPException(403, "That is a private address on this server's network. Use the public address of your router or server, with the port forwarded.")
+        if settings.get("storage") == "near":
+            raise HTTPException(403, "This is a private address. Devices on the network of this server can only be added from that network, using the local address of Kirinuki. For a device elsewhere, use its public address with the port forwarded.")
+        raise HTTPException(403, "This is a private address on the network of this server. Use the public address of your router or server, with the port forwarded.")
     return sorted(good, key=lambda a: ":" in a)[0]
 
 
@@ -200,7 +204,7 @@ def _read(cid):
     try:
         return dict(line.split(" = ", 1) for line in conf(cid).read_text().splitlines() if " = " in line)
     except FileNotFoundError:
-        raise HTTPException(409, "The sign-in for this connection is missing. Remove it and add it again.")
+        raise HTTPException(409, "The credentials for this connection are missing. Remove the connection and add it again.")
 
 
 def ready(cid):
@@ -209,12 +213,16 @@ def ready(cid):
         return None
     c = one("SELECT * FROM connections WHERE id=?", cid)
     if not c:
-        raise HTTPException(404, "No such connection")
+        raise HTTPException(404, "Connection not found")
     u = one("SELECT * FROM users WHERE id=?", c["user_id"])
     if c["kind"] not in allowed(u):
-        raise HTTPException(403, "An admin has turned off this kind of connection")
+        raise HTTPException(403, "An administrator has disabled this connection type")
     if c["host"] and c["kind"] in ("smb", "sftp", "ftp"):
-        v, a = _read(cid), _address(c["host"], u)
+        v = _read(cid)
+        near = bool(c["near"]) and settings.get("storage") == "near"
+        a = _address(c["host"], u, near)
+        if near and a != v.get("host") and not ipaddress.ip_address(a.split("%")[0]).is_global:  # or a name could be pointed at another device later, from outside
+            raise HTTPException(403, "The device has a new address. Edit the connection while you are on the same network as the server.")
         if v.get("host") != a:
             _write(cid, {**v, "host": a})
     return c
@@ -223,19 +231,19 @@ def ready(cid):
 def mine(cid, u):
     c = one("SELECT * FROM connections WHERE id=? AND user_id=?", cid, u["id"])
     if not c:
-        raise HTTPException(404, "No such connection")
+        raise HTTPException(404, "Connection not found")
     return c
 
 
 def clean_remote(path):
     parts = [p for p in str(path).split("/") if p]
     if any(p in (".", "..") or re.search(r"[\x00-\x1f]", p) for p in parts):
-        raise HTTPException(400, "That is not a folder on this service")
+        raise HTTPException(400, "Invalid folder path")
     return "/".join(parts)
 
 
 # ---- connections
-def _values(kind, fields, u, old=None):
+def _values(kind, fields, u, old=None, near=False):
     k, given = SERVERS[kind], {a: str(b).strip() if a != "pass" else str(b) for a, b in fields.items() if b not in (None, "")}
     if bad := set(given) - set(k["need"]) - set(k["may"]):
         raise HTTPException(400, f"Unknown field: {sorted(bad)[0]}")
@@ -243,15 +251,15 @@ def _values(kind, fields, u, old=None):
         raise HTTPException(400, f"Fill in {missing[0].replace('_', ' ')}")
     host = given.get("host", "")
     if host and not re.fullmatch(r"[\w.:%-]{1,253}", host):
-        raise HTTPException(400, "Enter only the name or address of the computer, such as 192.168.1.20")
+        raise HTTPException(400, "Enter only the host name or IP address, such as 192.168.1.20")
     if given.get("port") and not (given["port"].isdigit() and 0 < int(given["port"]) < 65536):
-        raise HTTPException(400, "The port is a number up to 65535")
+        raise HTTPException(400, "The port must be a number up to 65535")
     if kind in ("webdav", "s3") and (url := given.get("url") or given.get("endpoint")):
         host = urlsplit(url if "//" in url else "https://" + url).hostname or ""
         if kind == "webdav" and not re.match(r"https?://", url):
-            raise HTTPException(400, "The address starts with https:// or http://")
+            raise HTTPException(400, "The address must start with https:// or http://")
     if kind == "webdav" and given.setdefault("vendor", "other") not in ("other", "nextcloud", "owncloud", "infinitescale", "sharepoint", "fastmail", "rclone"):
-        raise HTTPException(400, "Unknown kind of WebDAV server")
+        raise HTTPException(400, "Unknown WebDAV server type")
     if kind == "s3":
         given.setdefault("provider", "Other" if given.get("endpoint") else "AWS")
     if kind == "sftp" and not given.get("pass") and not given.get("key_pem") and not (old or {}).get("pass") and not (old or {}).get("key_pem"):
@@ -261,7 +269,7 @@ def _values(kind, fields, u, old=None):
     if not given.get("user") and kind in ("smb", "ftp"):  # otherwise rclone sends the name of the account the app runs as
         given["user"] = dict(smb="guest", ftp="anonymous")[kind]
     if kind in ("smb", "sftp", "ftp"):
-        given["host"] = _address(host, u)
+        given["host"] = _address(host, u, near)
     for s in SECRET:
         if given.get(s):
             given[s] = subprocess.run([tool(), "obscure", "-"], input=given[s], capture_output=True, text=True, timeout=20, check=True).stdout.strip()
@@ -284,13 +292,13 @@ def _try(cid, kind):
         call(cid, "lsf", f"s:{at}", "--dirs-only", "--max-depth", "1")
     except HTTPException as e:
         if kind == "smb" and not at and "srvsvc" in e.detail:
-            raise HTTPException(502, "The computer let you in, but does not list what it shares. Fill in the name of the shared folder.")
+            raise HTTPException(502, "Sign-in succeeded, but the server does not list its shares. Enter the share name.")
         raise
 
 
 def _have_tool():
     if not tool():
-        raise HTTPException(409, "Connections are not set up on this server yet. An admin can do it under Connections.")
+        raise HTTPException(409, "Storage connections are not configured on this server. An administrator can set them up under Connections.")
 
 
 @api.get("")
@@ -302,17 +310,22 @@ def overview(request: Request, u=User):
                                  "(SELECT count(*) FROM syncs WHERE connection_id=connections.id) syncs FROM connections WHERE user_id=? ORDER BY name", u["id"]))
 
 
+def _near(request):
+    return settings.get("storage") == "near" and auth.near(request)
+
+
 @api.post("/connections")
 def connect(request: Request, kind: str = Body(), name: str = Body(""), fields: dict = Body(), u=User):
     _have_tool()
     if kind not in SERVERS or kind not in allowed(u):
-        raise HTTPException(403, "This kind of connection is not allowed here")
+        raise HTTPException(403, "This connection type is not allowed on this server")
     if _tries.full(u["id"]):  # not a tool for guessing passwords or looking for open ports
         raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
     _tries.add(u["id"])
-    values, host = _values(kind, fields, u)
-    cid = run("INSERT INTO connections(user_id,kind,name,host,account) VALUES(?,?,?,?,?)", u["id"], kind,
-              name.strip()[:60] or host or "S3", host, str(fields.get("user") or "")[:100]).lastrowid
+    near = _near(request)
+    values, host = _values(kind, fields, u, near=near)
+    cid = run("INSERT INTO connections(user_id,kind,name,host,account,near) VALUES(?,?,?,?,?,?)", u["id"], kind,
+              name.strip()[:60] or host or "S3", host, str(fields.get("user") or "")[:100], near).lastrowid
     try:
         _write(cid, values)
         _try(cid, kind)
@@ -325,14 +338,15 @@ def connect(request: Request, kind: str = Body(), name: str = Body(""), fields: 
 
 
 @api.patch("/connections/{cid}")
-def change(cid: int, name: str | None = Body(None), fields: dict | None = Body(None), u=User):
+def change(cid: int, request: Request, name: str | None = Body(None), fields: dict | None = Body(None), u=User):
     c = mine(cid, u)
     if name is not None and name.strip():
         run("UPDATE connections SET name=? WHERE id=?", name.strip()[:60], cid)
     if fields and c["kind"] in SERVERS:
         old = _read(cid)
         same = str(fields.get("host") or urlsplit(str(fields.get("url") or "")).hostname or "") == c["host"]
-        values, host = _values(c["kind"], fields, u, old if same else None)  # a saved password is never sent to another computer
+        near = _near(request)
+        values, host = _values(c["kind"], fields, u, old if same else None, near)  # a saved password is never sent to another computer
         if same and old.get("host_keys"):
             values["host_keys"] = old["host_keys"]
         _write(cid, values)
@@ -341,7 +355,7 @@ def change(cid: int, name: str | None = Body(None), fields: dict | None = Body(N
         except BaseException:
             _write(cid, old)
             raise
-        run("UPDATE connections SET host=?, account=? WHERE id=?", host, str(fields.get("user") or "")[:100], cid)
+        run("UPDATE connections SET host=?, account=?, near=? WHERE id=?", host, str(fields.get("user") or "")[:100], near, cid)
     for f in rows("SELECT id FROM folders WHERE connection_id=?", cid):
         manager.again(f["id"])
 
@@ -380,7 +394,7 @@ def browse(connection: int | None = None, path: str = "", u=User):
         found = json.loads(call(connection, "lsjson", f"s:{at}", "--dirs-only", "--max-depth", "1", "--no-modtime", "--no-mimetype") or "[]")
         return dict(path=at, up=at.rpartition("/")[0] if at else None, dirs=sorted((d["Name"] for d in found if not d["Name"].startswith(".")), key=str.lower), places=[])
     if not u["admin"]:
-        raise HTTPException(403, "Only an admin can look through the server")
+        raise HTTPException(403, "Only administrators can browse folders on the server")
     from . import files, hw
     home = os.path.expanduser("~")
     places = [home, *(str(d) for d in sorted(os.scandir("/mnt") if hw.WSL else [], key=lambda d: d.name) for d in [d.path] if re.fullmatch(r"/mnt/[a-z]", d) and os.path.ismount(d))]
@@ -391,7 +405,7 @@ def browse(connection: int | None = None, path: str = "", u=User):
     try:
         dirs = sorted((d.name for d in os.scandir(p) if not d.name.startswith((".", "$")) and _is_dir(d)), key=str.lower)
     except OSError:
-        raise HTTPException(403, "The system does not let the app look in there")
+        raise HTTPException(403, "Access to this folder was denied by the operating system")
     return dict(path=str(p), up=str(p.parent) if p.parent != p else None, dirs=dirs, places=places)
 
 
@@ -408,13 +422,13 @@ def add_folder(cid: int, path: str = Body(""), name: str = Body(""), read_only: 
     c, at = mine(cid, u), clean_remote(path)
     ready(cid)
     if c["kind"] == "smb" and not at:
-        raise HTTPException(400, "Choose one of the shared folders")
+        raise HTTPException(400, "Select one of the shares")
     if not can_mount():
         raise HTTPException(409, "This server cannot show network folders, because FUSE is missing. On Linux install the package fuse3; on a Mac, macFUSE; on Windows, WinFsp.")
     for f in rows("SELECT remote FROM folders WHERE connection_id=?", cid):
         a, b = f["remote"] + "/" if f["remote"] else "", at + "/" if at else ""
         if a.startswith(b) or b.startswith(a):
-            raise HTTPException(409, "That folder overlaps one that is already in the tree")
+            raise HTTPException(409, "The folder overlaps one that is already linked")
     call(cid, "lsf", f"s:{at}", "--dirs-only", "--max-depth", "1")
     fid = run("INSERT INTO folders(user_id,path,opts,name,connection_id,remote,read_only) VALUES(?,?,?,?,?,?,?)", u["id"], f"new:{secrets.token_hex(8)}",
               json.dumps(library.options(opts)), name.strip()[:80] or at.rsplit("/", 1)[-1] or c["name"], cid, at, int(read_only)).lastrowid
@@ -431,13 +445,13 @@ def look(fid, u, wait=0):
         until = time.time() + wait
         while not one("SELECT online FROM folders WHERE id=?", fid)["online"]:
             if time.time() > until or t.stop:
-                raise HTTPException(409, manager.error.get(fid) or "This folder is not connected right now")
+                raise HTTPException(409, manager.error.get(fid) or "This folder is not connected")
             time.sleep(0.5)
         r = library.scan(fid)
         jobs.wake()
         return describe(r)
     f = one("SELECT name FROM folders WHERE id=?", fid)
-    return files.start(u["id"], f"Looking for videos in {f['name']}", work).id
+    return files.start(u["id"], f"Scanning for videos in {f['name']}", work).id
 
 
 def describe(r):
@@ -467,7 +481,7 @@ def register(kind: str, client_id: str = Body(), client_secret: str = Body(""), 
     if not cid:
         apps.pop(kind, None)
     elif not re.fullmatch(r"[\x21-\x7e]{5,300}", cid) or not re.fullmatch(r"[\x21-\x7e]{0,300}", sec):
-        raise HTTPException(400, "That does not look like an app ID and secret")
+        raise HTTPException(400, "Invalid app ID or secret")
     else:
         apps[kind] = dict(client_id=cid, client_secret=sec or (apps.get(kind) or {}).get("client_secret", ""))
     tmp = folder() / "apps.new"
@@ -484,12 +498,12 @@ _leaving = {}  # state: what we asked for, while somebody is on the service's ow
 def signin(request: Request, kind: str = Body(), connection: int | None = Body(None), u=User):
     _have_tool()
     if kind not in CLOUDS or kind not in allowed(u):
-        raise HTTPException(403, "This service is not allowed here")
+        raise HTTPException(403, "This service is not allowed on this server")
     app = _apps().get(kind)
     if not app:
-        raise HTTPException(409, "An admin has to register this service first")
+        raise HTTPException(409, "An administrator must register this service first")
     if connection is not None and mine(connection, u)["kind"] != kind:
-        raise HTTPException(400, "That connection is to another service")
+        raise HTTPException(400, "The connection belongs to a different service")
     for k in [k for k, v in _leaving.items() if time.time() - v["at"] > 900]:
         _leaving.pop(k, None)
     state, proof, c = secrets.token_urlsafe(32), secrets.token_urlsafe(64), CLOUDS[kind]
@@ -505,18 +519,18 @@ def signedin(request: Request, state: str = Body(), code: str = Body(""), error:
     if not s or s["user"] != u["id"] or time.time() - s["at"] > 900:
         raise HTTPException(400, "This sign-in has expired. Start again from Connections.")
     if error or not code:
-        raise HTTPException(400, "The service did not give access" + (f" ({error[:80]})" if error else ""))
+        raise HTTPException(400, "The service denied access" + (f" ({error[:80]})" if error else ""))
     kind, app = s["kind"], _apps().get(s["kind"]) or {}
     try:
         r = httpx.post(CLOUDS[kind]["token"], timeout=30, data=dict(client_id=app.get("client_id", ""), client_secret=app.get("client_secret", ""),
                                                                     code=code, grant_type="authorization_code", redirect_uri=s["redirect"], code_verifier=s["proof"]))
         t = r.json()
     except (httpx.HTTPError, ValueError):
-        raise HTTPException(502, "The service could not be reached to finish signing in. Try again.")
+        raise HTTPException(502, "The service could not be reached to complete the sign-in. Try again.")
     if r.status_code != 200 or not t.get("access_token"):
-        raise HTTPException(502, f"The service refused the sign-in: {str(t.get('error_description') or t.get('error') or r.status_code)[:200]}")
+        raise HTTPException(502, f"The service rejected the sign-in: {str(t.get('error_description') or t.get('error') or r.status_code)[:200]}")
     if not t.get("refresh_token"):
-        raise HTTPException(502, "The service gave access for only one hour. Remove Kirinuki from your account's connected apps, then sign in again.")
+        raise HTTPException(502, "The service granted access for one hour only. Remove Kirinuki from your account's connected apps, then sign in again.")
     ends = datetime.now(timezone.utc) + timedelta(seconds=int(t.get("expires_in", 3600)))
     values = dict(type=kind, client_id=app["client_id"], client_secret=app.get("client_secret", ""), **CLOUDS[kind]["fixed"], token=json.dumps(
         dict(access_token=t["access_token"], token_type="Bearer", refresh_token=t["refresh_token"], expiry=ends.isoformat())))
@@ -551,7 +565,7 @@ def _account(kind, token):
     except (httpx.HTTPError, KeyError, ValueError) as e:
         log.warning("Could not ask %s whose account it is: %s", kind, e)
         if kind == "onedrive":
-            raise HTTPException(502, "Signed in, but Microsoft did not say which OneDrive to use. Try again.")
+            raise HTTPException(502, "Sign-in succeeded, but Microsoft did not return a OneDrive account. Try again.")
         return "", {}
 
 
@@ -679,7 +693,7 @@ class Manager(threading.Thread):
                     jobs.wake()
                 self.check(f)
             elif not m["up"] and time.time() - m["at"] > 60:
-                self.failed(fid, "The service did not answer in time")
+                self.failed(fid, "The service did not respond in time")
             elif m["up"] and time.time() - m["checked"] > (120 if f["online"] else 20):
                 self.check(f)
 
@@ -704,7 +718,7 @@ class Manager(threading.Thread):
         try:
             return plain((folder() / f"mount-{fid}.log").read_text("utf-8", "replace")[-3000:])
         except OSError:
-            return "The connection was lost"
+            return "Connection lost"
 
     def failed(self, fid, why):
         self.close(fid)

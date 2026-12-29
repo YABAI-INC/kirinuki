@@ -1,37 +1,43 @@
 import { IndexOpts } from './api'
 import { Range, Select, Toggle } from './ui'
 
-export const WHO: [string, string][] = [['off', 'Off'], ['auto', 'Real or drawn, decided for each video'], ['real', 'Real people'], ['drawn', 'Drawn characters'], ['both', 'Both, slower']]
+export const WHO: [string, string][] = [['off', 'Off'], ['auto', 'Automatic (live action or animation, per shot)'], ['real', 'Live action only'], ['drawn', 'Animation only']]
 const LANGS: [string, string][] = [['', 'Detect automatically'], ['ja', 'Japanese'], ['en', 'English'], ['zh', 'Chinese'], ['ko', 'Korean'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']]
 
-/** `photos`: only asked for folders, as an uploaded photo is clearly wanted. `compress`: only an admin is asked, and only for folders on the server. Uploads are always compressed, network folders never. */
+/** `photos`: only asked for folders, as an uploaded photo is clearly wanted. `compress`: only for those who may choose it. Network folders are never compressed. */
 export function IndexOptions({ o, set, compress, photos }: { o: IndexOpts; set: (o: IndexOpts) => void; compress?: boolean; photos?: boolean }) {
   const up = (x: Partial<IndexOpts>) => set({ ...o, ...x })
   return <div className="option-groups">
     <fieldset><legend>Visuals</legend>
-      <Toggle on={o.visual} set={visual => up({ visual })} hint="Find scenes by what is on screen">Index visuals</Toggle>
-      {photos && <Toggle on={o.photos} set={photos => up({ photos })} hint="Leave this off for film folders with cover pictures">Index photos as well</Toggle>}
-      {o.visual && <><Range label="Look every" value={o.every} set={every => up({ every })} min={0.25} max={5} step={0.25} show={n => `${n} s`} hint="Every shot always gets at least one look. Shorter catches brief moments in long shots and stores more." />
-        <Range label="Cut sensitivity" value={o.sensitivity} set={sensitivity => up({ sensitivity })} min={0} max={1} step={0.05} show={n => `${Math.round(n * 100)}%`} hint="Higher splits footage into more, shorter shots." />
-        <Toggle on={o.dedupe} set={dedupe => up({ dedupe })} hint="Saves space on still shots">Skip frames that look the same</Toggle></>}
+      <Toggle on={o.visual} set={visual => up({ visual })} hint="Enables search by visual content">Index visuals</Toggle>
+      {photos && <Toggle on={o.photos} set={photos => up({ photos })} hint="Leave off for folders that contain cover art or posters">Include photos</Toggle>}
+      {o.visual && <><Range label="Sampling interval" value={o.every} set={every => up({ every })} min={0.25} max={5} step={0.25} show={n => `${n} s`} hint="Every shot is sampled at least once. Shorter intervals capture brief moments within long shots and increase index size." />
+        <Range label="Shot detection sensitivity" value={o.sensitivity} set={sensitivity => up({ sensitivity })} min={0} max={1} step={0.05} show={n => `${Math.round(n * 100)}%`} hint="Threshold for detecting cuts between consecutive frames. Higher values also detect soft cuts and cuts between similar images, but flashes and fast motion can split a shot. Lower values detect only hard cuts and can merge adjacent shots. Search results are whole shots. Default: 80%." />
+        <Toggle on={o.dedupe} set={dedupe => up({ dedupe })} hint="Reduces index size for static shots">Skip near-identical frames</Toggle></>}
     </fieldset>
     <fieldset><legend>Dialogue</legend>
-      <Toggle on={o.subtitles} set={subtitles => up({ subtitles })} hint="Reads text tracks already in the file">Use embedded subtitles</Toggle>
-      {o.subtitles && <label className="field"><span>Subtitle languages</span><input value={o.sub_langs.join(', ')} onChange={e => up({ sub_langs: e.target.value.split(',').map(s => s.trim()) })} /><small>Three-letter codes, such as eng, jpn. Leave empty for all.</small></label>}
-      <Select label="Speech to text" value={o.speech} set={speech => up({ speech })} options={[['off', 'Off'], ['auto', 'Only when there are no text subtitles'], ['always', 'Always']]} hint="Runs once. Listens to the audio and writes down what is said." />
-      {o.speech !== 'off' && <><Select label="Accuracy" value={o.speech_model} set={speech_model => up({ speech_model })} options={[['tiny', 'Tiny, fastest'], ['base', 'Base'], ['small', 'Small, balanced'], ['medium', 'Medium, better for translation'], ['large-v3', 'Large, most accurate and slowest']]} />
-        <Select label="Write in" value={o.speech_task} set={speech_task => up({ speech_task })} options={[['both', 'Original language and English'], ['transcribe', 'Original language'], ['translate', 'English']]} />
+      <Toggle on={o.subtitles} set={subtitles => up({ subtitles })} hint="Imports subtitle tracks contained in the file">Use embedded subtitles</Toggle>
+      {o.subtitles && <label className="field"><span>Subtitle languages</span><input value={o.sub_langs.join(', ')} onChange={e => up({ sub_langs: e.target.value.split(',').map(s => s.trim()) })} /><small>ISO 639-2 codes, such as eng, jpn. Leave empty for all languages.</small></label>}
+      <Select label="Speech transcription" value={o.speech} set={speech => up({ speech })} options={[['off', 'Off'], ['auto', 'When no text subtitles exist'], ['always', 'Always']]} hint="Transcribes spoken dialogue from the selected audio track." />
+      {o.speech !== 'off' && <><Select label="Transcription model" value={o.speech_model} set={speech_model => up({ speech_model })} options={[['tiny', 'Tiny (fastest)'], ['base', 'Base'], ['small', 'Small (balanced)'], ['medium', 'Medium (better translation)'], ['large-v3', 'Large v3 (most accurate, slowest)']]} />
+        <Select label="Output language" value={o.speech_task} set={speech_task => up({ speech_task })} options={[['both', 'Original and English translation'], ['transcribe', 'Original language'], ['translate', 'English translation']]} />
         <Select label="Spoken language" value={o.speech_lang} set={speech_lang => up({ speech_lang })} options={LANGS} />
         <label className="field"><span>Audio track</span><input type="number" min={1} placeholder="Default track" value={o.audio_track === null ? '' : o.audio_track + 1} onChange={e => up({ audio_track: e.target.value ? Math.max(0, +e.target.value - 1) : null })} /></label></>}
     </fieldset>
-    <fieldset><legend>Text on screen</legend>
-      <Toggle on={o.screen} set={screen => up({ screen })} hint="Signs, titles, letters and captions that are part of the picture, in 50 languages. Takes about a minute for each hour of video.">Read text in the picture</Toggle>
+    <fieldset><legend>On-screen text</legend>
+      <Toggle on={o.screen} set={screen => up({ screen })} hint="Detects signs, titles and burned-in captions in 50 languages using OCR. Processing takes about one minute per hour of video.">Recognize on-screen text</Toggle>
     </fieldset>
     <fieldset><legend>People</legend>
-      <Select label="Find faces" value={o.people} set={people => up({ people })} options={WHO} hint="Sorts the faces it sees into people, so you can search for them. Everything stays on this computer or server, and you can delete it all on the People page." />
+      <Select label="Face detection" value={o.people === 'both' ? 'auto' : o.people} set={people => up({ people })} options={WHO} hint="Groups detected faces by person to enable search by person. Face data is stored only on this server and can be deleted on the People page." />
     </fieldset>
-    {compress && <fieldset><legend>Storage</legend>
-      <Toggle on={o.compress} set={compress => up({ compress })} hint="Replaces the file itself with a smaller HEVC version, only if it saves at least 15% and search results stay the same. The original is not kept.">Compress the video</Toggle>
-      {o.compress && <Range label="Quality" value={44 - o.compress_quality} set={n => up({ compress_quality: 44 - n })} min={8} max={26} step={1} hint="Higher looks better and saves less." />}
-    </fieldset>}</div>
+    {compress && <Compress o={o} set={set} />}</div>
+}
+
+/** Whether the files are made smaller, for those who may choose. */
+export function Compress({ o, set }: { o: IndexOpts; set: (o: IndexOpts) => void }) {
+  const up = (x: Partial<IndexOpts>) => set({ ...o, ...x })
+  return <fieldset><legend>Storage</legend>
+      <Toggle on={o.compress} set={compress => up({ compress })} hint="Replaces the source file with an HEVC version if this saves at least 15% and leaves search results unchanged. The original is not retained.">Compress source files</Toggle>
+      {o.compress && <Range label="Quality" value={44 - o.compress_quality} set={n => up({ compress_quality: 44 - n })} min={8} max={26} step={1} hint="Higher values preserve more detail and save less space." />}
+    </fieldset>
 }

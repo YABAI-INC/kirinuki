@@ -33,7 +33,7 @@ def _instances(v):
     for x in list(v)[:100]:
         url = _text(x["url"])
         if not url.startswith(("http://", "https://")):
-            raise ValueError("That is not an address")
+            raise ValueError("Invalid address")
         out.append(dict(name=_text(x.get("name") or url.split("://")[1].rstrip("/")), url=url.rstrip("/")))
     return out
 
@@ -41,13 +41,15 @@ def _instances(v):
 KNOWN = dict(
     signup=("open", _among("open", "invite", "off")),
     quota_gb=(20.0, _number(0, 1e6)),        # uploads per person; admins have no limit
+    backups=(True, bool),                    # one a day; before an upgrade there is always one
     keep_backups=(7, _number(1, 90, int)),
     scan_hours=(0, _number(0, 168, int)),    # look for new files in linked folders; 0 is never
     quick_first=(True, bool),                # without a graphics card: a rough index at once, the full one after
     engine=("", _among("", "large", "small")),  # which networks search, see models.py; empty until the hardware is known
     paused=(False, bool),
     work_here=(True, bool),                  # off when other machines do all the work
-    compress_uploads=(True, bool),           # for everybody; people are told, but cannot choose
+    compress_uploads=(True, bool),           # unless somebody who can choose says otherwise
+    user_compress=(False, bool),             # people who are not admins can choose too; otherwise they are only told
     compress_quality=(26, _number(16, 40, int)),
     operator=("", _text),                    # who runs this service, for the terms and the privacy notice
     contact=("", _text),
@@ -59,7 +61,7 @@ KNOWN = dict(
     news=({}, dict),                         # and what it said
     instances=([], _instances),              # other computers' Kirinuki that its owner uses
     need_email=(True, bool),                 # to make an account. Without one, only an admin can reset a password
-    storage=("public", _among("off", "cloud", "public", "any")),  # what people who are not admins may connect to
+    storage=("near", _among("off", "cloud", "public", "near", "any")),  # what people who are not admins may connect to, see storage.near()
 )
 
 

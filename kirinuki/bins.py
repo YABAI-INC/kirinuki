@@ -21,21 +21,21 @@ class Clip(BaseModel):
 def _bin(bid, u):
     b = one("SELECT * FROM bins WHERE id=? AND user_id=?", bid, u["id"])
     if not b:
-        raise HTTPException(404, "No such bin")
+        raise HTTPException(404, "Bin not found")
     return b
 
 
 def _range(v, start, end):
     end = min(end, v["duration"])
     if not 0 <= start < end or end - start > 600:
-        raise HTTPException(400, "A clip has to be inside the video and up to 10 minutes long")
+        raise HTTPException(400, "A clip must be within the video and no longer than 10 minutes")
     return start, end
 
 
 def _named(name):
     name = name.strip()[:80]
     if not name:
-        raise HTTPException(400, "Give the bin a name")
+        raise HTTPException(400, "Enter a bin name")
     return name
 
 
@@ -102,7 +102,7 @@ def change(bid: int, cid: int, start: float | None = Body(None), end: float | No
     _bin(bid, u)
     c = one("SELECT * FROM bin_clips WHERE id=? AND bin_id=?", cid, bid)
     if not c:
-        raise HTTPException(404, "No such clip")
+        raise HTTPException(404, "Clip not found")
     a, b = _range(agent.video(c["video_id"], u), c["start"] if start is None else start, c["end"] if end is None else end)
     run("UPDATE bin_clips SET start=?,end=?,time=CASE WHEN time BETWEEN ? AND ? THEN time END,note=? WHERE id=?", a, b, a, b, c["note"] if note is None else note[:500], cid)
 

@@ -126,7 +126,7 @@ def clip(v, start, end, fmt="mp4", height=720, audio=0, quality=23, fps=0, loud=
     start, end = max(0, start), min(end, v["duration"])
     still = photos.is_one(v)
     if still and fmt in ("mp3", "wav"):
-        raise RuntimeError("A photo has no sound")
+        raise RuntimeError("A photo has no audio")
     cut = _from(v, start, end - start)
     level = ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000"] if loud else []
     sound = lambda codec, *a: ["-map", f"0:a:{audio}?", "-c:a", codec, *a, "-ac", "2", *level] if audio >= 0 else ["-an"]  # noqa: E731

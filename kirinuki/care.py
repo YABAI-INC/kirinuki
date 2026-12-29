@@ -46,7 +46,7 @@ def stats(u=User):
             o = out.setdefault(key(x), dict(videos=0, seconds=0, bytes=0))
             o["videos"], o["seconds"], o["bytes"] = o["videos"] + 1, o["seconds"] + x["duration"], o["bytes"] + (x["size"] or 0)
         return [dict(name=k, **o) for k, o in sorted(out.items(), key=lambda kv: -kv[1]["seconds"])]
-    size = lambda h: next((n for n, m in (("4K and more", 1600), ("1440p", 1200), ("1080p", 900), ("720p", 600)) if (h or 0) >= m), "Smaller")  # noqa: E731
+    size = lambda h: next((n for n, m in (("4K and above", 1600), ("1440p", 1200), ("1080p", 900), ("720p", 600)) if (h or 0) >= m), "Below 720p")  # noqa: E731
     out = dict(videos=len(v), seconds=sum(x["duration"] for x in v), bytes=sum(x["size"] or 0 for x in v), missing=sum(x["missing"] for x in v), ready=sum(x["ready"] for x in v),
                looked=sum(x["looked"] for x in v), shots=int(kept["shots"]), pictures=int(kept["pictures"]), index_bytes=kept["bytes"], lines=lines, faces=face["n"], face_bytes=face["b"],
                people=one("SELECT count(*) n FROM people WHERE user_id=? AND hidden=0 AND count>=3", u["id"])["n"], tags=rows(f"SELECT name,count(*) videos FROM tags WHERE {mine} GROUP BY name ORDER BY 2 DESC LIMIT 100", u["id"]),
@@ -197,7 +197,7 @@ def ask_pack(videos: list[int] = Body([], max_length=100_000), pictures: bool = 
     """Prepares an archive, of all videos if none are named. Fetch it at the address in the answer."""
     ids = [r["id"] for r in rows("SELECT id FROM videos WHERE user_id=? AND (? OR id IN(SELECT value FROM json_each(?))) ORDER BY collection,name", u["id"], not videos, json.dumps(videos))]
     if not ids:
-        raise HTTPException(400, "There are no videos to take along")
+        raise HTTPException(400, "There are no videos to export")
     with _guard:
         for k in [k for k, p in _packs.items() if p[3] < time.time()]:
             del _packs[k]
@@ -210,7 +210,7 @@ def ask_pack(videos: list[int] = Body([], max_length=100_000), pictures: bool = 
 def fetch_pack(key: str, u=User):
     p = _packs.get(key)
     if not p or p[0] != u["id"] or p[3] < time.time():
-        raise HTTPException(404, "This archive has expired. Make it again.")
+        raise HTTPException(404, "This archive has expired. Create it again.")
     return StreamingResponse(pack(u, p[1], p[2]), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="Library {time.strftime("%Y-%m-%d")}.kirinuki"'})
 
 
@@ -317,7 +317,7 @@ def _one(u, f, a, done):
             library.save_lines(vid, source, some)
             filled = True
     if f.get("looked") and not (v and v["faces_at"]):
-        people.save(vid, [r[:6] for r in found])
+        people.save(vid, [r[:6] for r in found], sort=False)
         filled = True
         _names(vid, found)
     with tx():
@@ -367,8 +367,8 @@ async def open_archive(request: Request, u=User):
         try:
             r = await run_in_threadpool(unpack, u, f)
         except (KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile) as e:
-            raise HTTPException(400, f"This archive cannot be opened: {e if isinstance(e, ValueError) else 'it was not made by Kirinuki, or it is damaged'}")
+            raise HTTPException(400, f"This archive cannot be opened: {e if isinstance(e, ValueError) else 'it was not created by Kirinuki, or it is damaged'}")
     log.info("Opened an archive with %d videos, %d of them new", r["videos"], r["added"])
-    record(u, "Opened a library archive", f"{r['videos']} videos, {r['added']} new", auth.address(request))
+    record(u, "Imported a library archive", f"{r['videos']} videos, {r['added']} new", auth.address(request))
     jobs.wake()
     return r

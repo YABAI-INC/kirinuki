@@ -15,8 +15,8 @@ function Photo({ v, editor, close, prev, next }: Shown) {
   const [cut, setCut] = useState(false), [bad, setBad] = useState(false)
   const keys = (e: React.KeyboardEvent) => { const go = { ArrowLeft: prev, ArrowRight: next }[e.key]; if (go && !cut) { e.preventDefault(); go() } }
   return <Modal wide title={tidy(v.name)} close={close}><div className="player watch" onKeyDown={keys}>
-    <div className="stage">{bad ? <p className="error" role="alert">This photo cannot be shown. Its file may be missing or damaged.</p> : <img src={`/api/videos/${v.id}/picture`} alt={v.name} onError={() => setBad(true)} />}</div>
-    <div className="actions"><span><button onClick={prev} disabled={!prev}>Previous</button> <button onClick={next} disabled={!next}>Next</button></span><button onClick={() => download([v])}>Download</button><button onClick={() => { ask({ text: '', like: { video_id: v.id, name: v.name, time: v.duration / 2 } }); close() }}>Similar to this photo</button>
+    <div className="stage">{bad ? <p className="error" role="alert">This photo cannot be displayed. The file may be missing or damaged.</p> : <img src={`/api/videos/${v.id}/picture`} alt={v.name} onError={() => setBad(true)} />}</div>
+    <div className="actions"><span><button onClick={prev} disabled={!prev}>Previous</button> <button onClick={next} disabled={!next}>Next</button></span><button onClick={() => download([v])}>Download</button><button onClick={() => { ask({ text: '', like: { video_id: v.id, name: v.name, time: v.duration / 2 } }); close() }}>Find similar</button>
       <button className="primary" onClick={() => setCut(true)}>Use as a clip</button></div>
     {cut && <Player h={{ video_id: v.id, name: v.name, start: 0, end: v.duration, time: v.duration / 2, duration: v.duration }} from={0} to={v.duration} video={v} editor={editor} close={() => setCut(false)} />}
   </div></Modal>
@@ -56,7 +56,7 @@ function Film({ v, editor, close, prev, next }: Shown) {
         if (e.type === H.ErrorTypes.MEDIA_ERROR && m.error === null) return hls!.recoverMediaError()
         setWait(false)
         const said = e.networkDetails instanceof XMLHttpRequest ? e.networkDetails : null
-        let why = 'The video stopped loading.'; try { why = JSON.parse(typeof said?.response === 'string' ? said.response : new TextDecoder().decode(said?.response)).detail } catch { /* keep */ }
+        let why = 'Playback was interrupted while loading.'; try { why = JSON.parse(typeof said?.response === 'string' ? said.response : new TextDecoder().decode(said?.response)).detail } catch { /* keep */ }
         setErr(why)
       })
       hls.on(H.Events.MANIFEST_PARSED, begin); hls.loadSource(url); hls.attachMedia(m)
@@ -76,24 +76,24 @@ function Film({ v, editor, close, prev, next }: Shown) {
     if (act[k]) { e.preventDefault(); act[k]() }
   }
   const speech = d?.lines.filter(l => l.source === 'speech') ?? []
-  const choices: [string, string][] = d ? [['off', 'Off'], ...d.subs.filter(t => t.kind !== 'other').map((t): [string, string] => [(t.kind === 'text' ? 't' : 'p') + t.index, trackName(t) + (t.forced ? ' (forced)' : '')]), ...speech.map((l): [string, string] => ['s' + l.lang, `${language(l.lang) || 'Speech'}, from speech to text`])] : []
+  const choices: [string, string][] = d ? [['off', 'Off'], ...d.subs.filter(t => t.kind !== 'other').map((t): [string, string] => [(t.kind === 'text' ? 't' : 'p') + t.index, trackName(t) + (t.forced ? ' (forced)' : '')]), ...speech.map((l): [string, string] => ['s' + l.lang, `${language(l.lang) || 'Speech'} (transcribed)`])] : []
   const move = (go?: () => void) => go && (() => go())
   return <Modal wide title={tidy(v.name)} close={close}><div className="player watch" onKeyDown={keys}>
     <div className="stage">{err ? <p className="error" role="alert">{err} <button onClick={() => setAgain(again + 1)}>Try again</button></p> : wait && <p>Loading</p>}
       <video ref={media} controls autoPlay playsInline poster={thumb(v.id, v.duration * 0.3, 960)} onPlaying={() => { setWait(false); setErr('') }} onCanPlay={() => setWait(false)} onWaiting={() => setWait(true)} onSeeking={() => setWait(true)} onSeeked={() => setWait(false)}
         onTimeUpdate={e => { if (e.currentTarget.currentTime) at.current = e.currentTarget.currentTime }} onPlay={() => { play.current = true }} onPause={e => { if (e.currentTarget.readyState > 2) play.current = false }}
-        onError={e => { if (e.currentTarget.getAttribute('src')) { setWait(false); setErr('This video could not be played.') } }}>
+        onError={e => { if (e.currentTarget.getAttribute('src')) { setWait(false); setErr('This video cannot be played.') } }}>
         {text && <track key={text} kind="subtitles" default src={`/api/videos/${v.id}/captions?${text}`} />}</video></div>
     <div className="export">
       {(d?.video.length ?? 0) > 1 && <Select label="Video" value={String(track)} set={s => setTrack(+s)} options={d!.video.map(t => [String(t.index), `${trackName(t)}, ${t.width} × ${t.height}`])} />}
-      <Select label="Audio" value={String(audio)} disabled={(d?.audio.length ?? 0) < 2} set={s => { setAudio(+s); setP({ ...p, audio: d!.audio[+s].lang }) }} options={d?.audio.length ? d.audio.map(t => [String(t.index), trackName(t) + (t.channels ? `, ${t.channels > 2 ? t.layout : t.channels === 2 ? 'stereo' : 'mono'}` : '')]) : [['0', d ? 'No sound' : '']]} />
+      <Select label="Audio" value={String(audio)} disabled={(d?.audio.length ?? 0) < 2} set={s => { setAudio(+s); setP({ ...p, audio: d!.audio[+s].lang }) }} options={d?.audio.length ? d.audio.map(t => [String(t.index), trackName(t) + (t.channels ? `, ${t.channels > 2 ? t.layout : t.channels === 2 ? 'stereo' : 'mono'}` : '')]) : [['0', d ? 'No audio' : '']]} />
       <Select label="Subtitles" value={subs} disabled={choices.length < 2} set={s => { setSubs(s); setP({ ...p, subs: s[0] === 't' ? d!.subs[+s.slice(1)].lang : '' }) }} options={choices} />
-      <Select label="Size" value={p.height} set={height => setP({ ...p, height })} options={[['0', 'Original'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']]} />
+      <Select label="Resolution" value={p.height} set={height => setP({ ...p, height })} options={[['0', 'Original'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']]} />
       <Select label="Speed" value={p.speed} set={speed => setP({ ...p, speed })} options={['0.5', '0.75', '1', '1.25', '1.5', '2'].map(s => [s, `${s}×`])} />
       {(d?.chapters.length ?? 0) > 1 && <Select label="Chapter" value="" set={s => { if (s) media.current!.currentTime = +s }} options={[['', 'Go to'], ...d!.chapters.map((c, i): [string, string] => [String(c.start), `${clock(c.start)} ${c.title || i + 1}`])]} />}</div>
-    <small className="keys"><kbd>K</kbd> play <kbd>J</kbd><kbd>L</kbd> 10 s back, forward <kbd>,</kbd><kbd>.</kbd> one frame <kbd>F</kbd> full screen</small>
-    <div className="actions"><span><button onClick={move(prev)} disabled={!prev}>Previous</button> <button onClick={move(next)} disabled={!next}>Next</button></span><button onClick={() => download([v])}>Download</button><button title="Find shots that look like the picture on screen now" onClick={() => { ask({ text: '', like: { video_id: v.id, name: v.name, time: media.current?.currentTime ?? 0 } }); close() }}>Similar to this frame</button>
-      <button className="primary" onClick={() => { media.current?.pause(); setCut(media.current?.currentTime ?? 0) }}>Cut a clip here</button></div>
+    <small className="keys"><kbd>K</kbd> play <kbd>J</kbd><kbd>L</kbd> back / forward 10 s <kbd>,</kbd><kbd>.</kbd> step one frame <kbd>F</kbd> full screen</small>
+    <div className="actions"><span><button onClick={move(prev)} disabled={!prev}>Previous</button> <button onClick={move(next)} disabled={!next}>Next</button></span><button onClick={() => download([v])}>Download</button><button title="Find shots visually similar to the current frame" onClick={() => { ask({ text: '', like: { video_id: v.id, name: v.name, time: media.current?.currentTime ?? 0 } }); close() }}>Similar to this frame</button>
+      <button className="primary" onClick={() => { media.current?.pause(); setCut(media.current?.currentTime ?? 0) }}>Create clip here</button></div>
     {cut !== null && <Player h={{ video_id: v.id, name: v.name, start: cut, end: Math.min(v.duration, cut + 5), time: cut, duration: v.duration }} from={Math.min(cut, v.duration - 0.5)} to={Math.min(v.duration, cut + 5)} video={v} editor={editor} close={() => setCut(null)} />}
   </div></Modal>
 }

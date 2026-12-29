@@ -68,14 +68,14 @@ def _pass(r):
 def _open(token):
     r = one("SELECT r.*,b.name,b.user_id FROM reviews r JOIN bins b ON b.id=r.bin_id JOIN users u ON u.id=b.user_id WHERE r.token=? AND u.active=1 AND u.waiting=0", token)
     if not r or r["expires"] and r["expires"] < time.time():
-        raise HTTPException(404, "This link has ended. Ask for a new one.")
+        raise HTTPException(404, "This link has expired. Request a new one.")
     return r
 
 
 def _in(token: str, request: Request):
     r = _open(token)
     if r["pw"] and not hmac.compare_digest(request.cookies.get(f"kirinuki_review_{r['id']}", ""), _pass(r)):
-        raise HTTPException(401, "This link has a password")
+        raise HTTPException(401, "This link is password-protected")
     return r
 
 
@@ -85,7 +85,7 @@ In = Depends(_in)
 def _clip(r, cid):
     c = one("SELECT c.*,coalesce(c.time,(c.start+c.end)/2) at FROM bin_clips c WHERE c.id=? AND c.bin_id=?", cid, r["bin_id"])
     if not c:
-        raise HTTPException(404, "This clip has been taken out")
+        raise HTTPException(404, "This clip has been removed from the bin")
     return c, one("SELECT * FROM videos WHERE id=? AND user_id=?", c["video_id"], r["user_id"])
 
 
@@ -96,7 +96,7 @@ def unlock(token: str, request: Request, response: Response, password: str = Bod
         raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
     if r["pw"] and not auth.matches(r["pw"], password):
         _guesses.add(key)
-        raise HTTPException(403, "That is not the password")
+        raise HTTPException(403, "Incorrect password")
     response.set_cookie(f"kirinuki_review_{r['id']}", _pass(r), max_age=30 * 86400, httponly=True, samesite="lax", secure=auth.base_url(request).startswith("https:"), path="/api/review")
 
 
@@ -118,7 +118,7 @@ def thumb(cid: int, r=In):
     try:
         return FileResponse(clips.thumb(v, c["at"], 480), headers={"Cache-Control": "private, max-age=3600"})
     except RuntimeError:
-        raise HTTPException(409, "The file of this clip is not here at the moment")
+        raise HTTPException(409, "The source file of this clip is not available")
 
 
 @api.get("/review/{token}/clip/{cid}")
@@ -130,7 +130,7 @@ def watch(cid: int, download: bool = False, r=In):
     try:
         f = clips.clip(v, c["start"], c["end"], "mp4", 1080 if download else 720)
     except RuntimeError:
-        raise HTTPException(409, "The file of this clip is not here at the moment")
+        raise HTTPException(409, "The source file of this clip is not available")
     head = {"Cache-Control": "private, max-age=3600"}
     if download:
         n = one("SELECT count(*) n FROM bin_clips WHERE bin_id=? AND (place,id)<=(?,?)", r["bin_id"], c["place"], c["id"])["n"]
@@ -146,18 +146,18 @@ def say(request: Request, clip: int = Body(), name: str = Body(max_length=40), v
         raise HTTPException(403, "Comments are turned off for this link")
     key, me, name, text = auth.address(request), auth.digest(visitor), name.strip(), text.strip()
     if _writes.full(key):
-        raise HTTPException(429, "That was a lot at once. Try again in a few minutes.")
+        raise HTTPException(429, "Too many comments in a short time. Try again in a few minutes.")
     if not name:
         raise HTTPException(400, "Enter your name first")
     if not (text or verdict or clear):
-        raise HTTPException(400, "Write something first")
+        raise HTTPException(400, "Enter a comment")
     _clip(r, clip)
     _writes.add(key)
     with tx():
         if verdict or clear:
             run("DELETE FROM review_notes WHERE review_id=? AND clip_id=? AND visitor=? AND verdict<>''", r["id"], clip, me)
         if one("SELECT count(*) n FROM review_notes WHERE review_id=?", r["id"])["n"] >= MOST:
-            raise HTTPException(400, "This link has all the comments it can hold")
+            raise HTTPException(400, "This link has reached its comment limit")
         if not clear:
             run("INSERT INTO review_notes(review_id,clip_id,visitor,name,at,text,verdict) VALUES(?,?,?,?,?,?,?)", r["id"], clip, me, name, None if verdict else at, text, verdict)
 
@@ -165,4 +165,4 @@ def say(request: Request, clip: int = Body(), name: str = Body(max_length=40), v
 @api.delete("/review/{token}/notes/{nid}")
 def unsay(nid: int, visitor: str = "", r=In):
     if not run("DELETE FROM review_notes WHERE id=? AND review_id=? AND visitor=?", nid, r["id"], auth.digest(visitor)).rowcount:
-        raise HTTPException(404, "Only whoever wrote it can delete it")
+        raise HTTPException(404, "Only the author can delete this comment")

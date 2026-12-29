@@ -1,4 +1,4 @@
-# Kirinuki and your editing program
+# Kirinuki and your editing application
 
 Choose your program under **Settings, Editor**. After that, **Send to** on a result, a selection or a bin puts the clips there.
 
@@ -91,7 +91,7 @@ Inside this project's folder, `.mcp.json` offers the same tools after `./python.
 
 - Clips go on the lowest empty track. Nothing existing moves or is replaced unless the assistant is told to insert or overwrite.
 - Everything is an ordinary edit, so Ctrl+Z undoes it.
-- Untick the box in the panel (under **Activity**) or in the script's window, and assistants and the web page can only look.
+- Clear the checkbox in the panel (under **Activity**) or in the script's window, and assistants and the web page can only look.
 - The panel and the script know five commands and cannot run other code. A command that is not collected in time is dropped, not run later.
 - The keys can search, look and cut clips for one user. They cannot delete videos, compress, upload, or manage accounts or folders. Disconnect one under Settings, or change your password to cancel them all.
 

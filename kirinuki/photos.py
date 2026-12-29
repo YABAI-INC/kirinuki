@@ -27,9 +27,9 @@ def _open(path):
     try:
         im = Image.open(path, formats=[f for f in FORMATS if f in Image.OPEN])
     except Image.UnidentifiedImageError:
-        raise ValueError("Not a readable picture")
+        raise ValueError("Not a readable image")
     if im.width * im.height > PIXELS:
-        raise ValueError(f"The picture is too large: {im.width} x {im.height}")
+        raise ValueError(f"The image is too large: {im.width} x {im.height}")
     return im
 
 
@@ -57,7 +57,7 @@ def upright(path, most):
     except (OSError, SyntaxError, Image.DecompressionBombError) as e:
         if isinstance(e, FileNotFoundError):
             raise
-        raise ValueError(f"The picture is damaged: {e}")
+        raise ValueError(f"The image is damaged: {e}")
 
 
 def probe(path):
@@ -65,7 +65,7 @@ def probe(path):
         with _open(path) as im:
             w, h = im.size[::-1] if _turned(im) else im.size
     except (OSError, SyntaxError) as e:
-        raise ValueError(f"Not a readable picture: {e}")
+        raise ValueError(f"Not a readable image: {e}")
     return dict(duration=SECONDS, size=os.path.getsize(path), codec="photo", pix_fmt="yuv420p", width=w, height=h, fps=float(FPS), audio=[], subs=[])
 
 

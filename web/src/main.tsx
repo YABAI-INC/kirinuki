@@ -61,7 +61,7 @@ function App() {
   if (first === 'enter') return <Arrive token={second} done={load} />
   if (first === 'verify') return <Verify token={second} done={load} />
   if (first === 'terms' || first === 'privacy') return <Legal page={first} />
-  if (me === undefined) return <p className="empty">{down ? 'Kirinuki is not running. This page connects by itself once it is started.' : 'Loading'}</p>
+  if (me === undefined) return <p className="empty">{down ? 'Kirinuki is not running. This page reconnects automatically when it starts.' : 'Loading'}</p>
   if (!me && hello && !hello.setup && !hello.local && (!first || first === 'welcome')) return <Landing hello={hello} />
   if (!me) return hello && <Enter key={first} hello={hello} invite={first === 'join' ? second : ''} fresh={first === 'signup'} link={first === 'link'} done={async () => { if (first !== 'link') location.hash = '#/search'; await load() }} />
   if (me.waiting) return <Waiting me={me} reload={load} />
@@ -79,17 +79,17 @@ function App() {
   return <div className={'shell' + (folded ? ' folded' : '')}>
     <aside className="side">
       <div className="side-top"><a className="brand" href="#/search">Kirinuki</a>
-        <button className="fold" onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-label={folded ? 'Unfold sidebar' : 'Fold sidebar'} title={folded ? 'Unfold sidebar' : 'Fold sidebar'}><Icon name="side" /></button></div>
+        <button className="fold" onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-label={folded ? 'Expand sidebar' : 'Collapse sidebar'} title={folded ? 'Expand sidebar' : 'Collapse sidebar'}><Icon name="side" /></button></div>
       <nav aria-label="Main">{(Object.keys(PAGES) as Page[]).filter(p => p !== 'admin' || me.admin).map(p =>
         <a key={p} href={'#/' + p} aria-current={p === page ? 'page' : undefined} title={folded ? PAGES[p] : undefined}><Icon name={p} /><span className="label">{PAGES[p]}</span>{p === 'queue' && left > 0 && <span className="count">{left}</span>}</a>)}</nav>
       <footer>
         <a className="light" href="#/settings/editor" title={folded ? link : undefined}><i className={editor?.connected ? 'on' : ''} /><span className="label">{link}</span></a>
-        {me.quota !== null && <a className="space" href="#/settings/account" title="Space used by your uploads"><span className="meter"><i style={{ width: `${Math.min(100, full * 100)}%` }} /></span>{bytes(me.used)} of {bytes(me.quota)}</a>}
+        {me.quota !== null && <a className="space" href="#/settings/account" title="Storage used by your uploads"><span className="meter"><i style={{ width: `${Math.min(100, full * 100)}%` }} /></span>{bytes(me.used)} of {bytes(me.quota)}</a>}
         <span className="who"><b title={me.name}>{me.name}</b>{own ? <Quit folded={folded} /> : <button className="link" onClick={() => api('POST', '/logout').finally(() => { location.hash = '#/'; load() })} title={folded ? `Sign out ${me.name}` : undefined}><Icon name="out" /><span className="label">Sign out</span></button>}</span>
       </footer>
     </aside>
     <main>
-      {down && <p className="notice bad" role="alert">Lost the connection to Kirinuki. Trying again.</p>}
+      {down && <p className="notice bad" role="alert">Connection to Kirinuki lost. Reconnecting.</p>}
       <div hidden={page !== 'search'}><Search {...{ videos, me, editor, start }} reload={load} active={page === 'search'} /></div>
       {page === 'people' && <People id={second ? +second : null} {...{ videos, editor }} reload={load} />}
       {page === 'bins' && <Bins id={second ? +second : null} editor={editor} />}
@@ -103,6 +103,6 @@ function App() {
 class Safe extends Component<{ children: ReactNode }, { bad: boolean }> {
   state = { bad: false }
   static getDerivedStateFromError() { return { bad: true } }
-  render() { return this.state.bad ? <div className="empty"><p>This page ran into a problem.</p><button onClick={() => location.reload()}>Reload</button></div> : this.props.children }
+  render() { return this.state.bad ? <div className="empty"><p>An error occurred on this page.</p><button onClick={() => location.reload()}>Reload</button></div> : this.props.children }
 }
 createRoot(document.getElementById('root')!).render(<Safe><App /><Toasts /></Safe>)

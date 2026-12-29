@@ -4,7 +4,7 @@ There are three ways, from easy to thorough:
 
 | Who should connect | Do this |
 |---|---|
-| People on your own network | In the installed program: **Settings, This computer, Let people on my network connect**, then **Make a code**. They type the code in their own Kirinuki, or open the link in a browser. Nothing else on this page is needed |
+| People on your own network | In the installed program: **Settings, This computer, Allow connections from the local network**, then **Create connection code**. They type the code in their own Kirinuki, or open the link in a browser. Nothing else on this page is needed |
 | A few people anywhere | The same, over a private network such as [Tailscale](https://tailscale.com). Everybody installs it, and the code uses your address in it. It encrypts the traffic |
 | Anybody | A server with its own web address, as described below |
 
@@ -32,7 +32,7 @@ On your own network the traffic is not encrypted, so do this only where you trus
        }
 
    Caddy gets the certificate, and passes on visitors' addresses, which the limits on repeated sign-in attempts need.
-4. Set up email, so that people can confirm their address: add your mail provider's server to `data/env`, restart, and press **Send a test** under **Admin, Server**.
+4. Set up email, so that people can confirm their address: add your mail provider's server to `data/env`, restart, and press **Send test email** under **Admin, Server**.
 
        KIRINUKI_SMTP=smtp://user:password@mail.example.com:587?from=clips@example.com
 
@@ -51,9 +51,10 @@ Set these in the environment or in `data/env`.
 | `KIRINUKI_SMTP` | Mail server, such as `smtp://user:password@mail.example.com:587?from=clips@example.com`. Turns on email confirmation and password reset. Encode special characters in the password, such as `%40` for `@` |
 | `KIRINUKI_ENGINE` | `large` or `small`. Otherwise it is chosen once, by whether there is a graphics card. A server without one that has a machine with one needs `large` |
 | `KIRINUKI_MODELS` | Folder with the networks, for computers without internet |
-| `KIRINUKI_DATA` | Where accounts, uploads and search data are kept. Default `data/` |
+| `KIRINUKI_DATA` | Where accounts, uploads and index data are kept. Default `data/` |
 | `KIRINUKI_PORT`, `KIRINUKI_HOST` | Where the app listens. Default 8765 on 127.0.0.1 |
 | `KIRINUKI_HOSTS` | More host names to accept, separated by commas |
+| `KIRINUKI_UPDATES` | Another place to get updates from, for your own copy of the project: an address with `releases.json` in the form GitHub uses, and the files it names under that address |
 | `KIRINUKI_CACHE_MB` | Space for thumbnails and previews. Default 300 |
 | `KIRINUKI_PLAYERS` | How many videos may be converted for playing at the same time. Default 6 |
 | `KIRINUKI_NETWORK_CACHE_GB` | Space for parts of files on network folders and in the bucket, per folder. Default 10 |
@@ -67,7 +68,7 @@ Who can join, upload limits, compression, backups and folder scans are changed i
 ## Uploads and compression
 
 - Uploads arrive in pieces. After a dropped connection they continue by themselves. After closing the page, choose the same file again and it continues where it stopped. Unfinished uploads are deleted after 7 days without progress.
-- Each upload is compressed after indexing, if that saves at least 15%: the picture to HEVC, and lossless sound to Opus. The original is then deleted. People cannot turn this off. They are told before their first upload and in the upload window, and the terms say it too. An admin can turn it off for everybody, or change the quality, under **Admin, Server**.
+- Each upload is compressed after indexing, if that saves at least 15%: the picture to HEVC, and lossless sound to Opus. The original is then deleted. Users cannot turn this off. They are told before their first upload and in the upload window, and the terms say it too. Administrators choose it for each upload. Under **Admin, Server** they can also let users choose, change the default, or change the quality.
 - A file somebody uploads twice is stored once. Files are never compared between people.
 - Videos in linked network and cloud folders are never compressed.
 
@@ -78,13 +79,22 @@ Indexing, speech to text and compression can run on other computers with a graph
 1. Under **Admin, Hardware**, add a machine. You get two lines, shown once.
 2. On the other computer, install the same version of Kirinuki and put the two lines in its `data/env`.
 3. Run `./install-service.sh --worker` there. To try it first: `./python.sh -m kirinuki worker`.
-4. If the server has no graphics card, turn off **This server does work too**.
+4. If the server has no graphics card, turn off **Process tasks on this server**.
 
 The machine connects to the server, so it needs no open ports. It asks for work, fetches the video, and sends back the result. If it stops, its work goes to another machine after 90 seconds. Its key can read every video that is waiting for work, so use only machines you control, and remove a lost one under **Admin, Hardware**. It refuses to connect without HTTPS.
 
+## User folders
+
+Every user has one private folder on the server and can access only that, plus the network and cloud services they connect themselves. Adding other folders on the server (**Server folder**) is limited to administrators, and the server enforces this for every request.
+
+- **Root:** under **Admin, Storage**, **Change root** selects the folder that contains the user folders, for example on a larger drive. It must be empty, or a new folder. Existing user folders are moved there. Each is named by account ID; **Admin, Accounts, Manage** shows the path. The default is `data/uploads`.
+- If the drive with the root is not connected, uploads are suspended, and nothing is written in its place.
+- Use the root for Kirinuki only. It cannot be linked as a server folder, not even by an administrator.
+- **Revoking administrator rights** also blocks the server folders that person had added. Index data is kept, and access returns if the rights are granted again.
+
 ## Uploads in cloud storage
 
-Works with Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces, MinIO, and others that speak S3. Accounts and search data stay on the server.
+Works with Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces, MinIO, and others that speak S3. Accounts and index data stay on the server.
 
 1. Make a private bucket, and an access key that can reach only that bucket.
 2. Under **Admin, Storage**, enter them. Kirinuki writes, reads and deletes a small test file before it accepts them.
@@ -104,9 +114,10 @@ The app comes with terms of use and a privacy notice, which everybody accepts wh
 - Every request for a video, clip, bin or job checks that it belongs to the person asking. Admins see how much others store, not what.
 - Passwords are stored as Argon2 hashes. Session cookies, keys and links are stored only as fingerprints.
 - Everybody who signs up gives an email address, and can do nothing until they open the link sent to it. One confirmed address belongs to one account. Accounts not confirmed within 7 days are deleted. Signing up with somebody else's address reveals nothing, and tells the owner.
-- Without email, people who sign up wait until an admin presses **Let in** under **Admin, People**. People with an invitation do not wait.
+- Without email, people who sign up wait until an admin presses **Approve** under **Admin, People**. People with an invitation do not wait.
 - Repeated sign-in attempts are slowed per person and address. New accounts, emails and linking codes are limited too.
-- People who are not admins can connect only cloud services and servers with a public address, so nobody can use the app to reach devices on your network. Change it under **Admin, Server**.
+- Users can connect cloud services and servers with a public address. Devices on the server's own network, such as a NAS, can be added only by users who are on that network at the time, where they could reach the device without Kirinuki. From outside this is refused, so nobody can use the app to get into your network. A connection that was added at home keeps working for its owner on the way. Change it under **Admin, Server**.
+- Kirinuki goes by the visitor's address, and refuses when it is not sure. Users then cannot add local devices, although they are at home: when they open the public address and it leads through a tunnel, in Docker or WSL when all visitors seem to come from the host, and over a VPN such as Tailscale. They should open the server's local address, or an admin adds the device. If a web server on another computer is in front of Kirinuki, it has to pass on visitors' addresses (`X-Forwarded-For`); otherwise everybody seems to be on your network, so choose **Cloud services and servers with a public address** in that case.
 - Passwords for connections are in `data/storage`, readable by the app alone. They are scrambled, not encrypted, so protect that folder.
 - Uploads must be real videos or photos. Playlists that point to other files are refused, and the video tools may open nothing but the file itself: no network addresses and no other files.
 - A machine that does work has its own key, which can only fetch and return work.
@@ -124,7 +135,8 @@ What it does not protect against, and what you can do:
 
 ## Looking after it
 
-- **Backups** are made daily in `data/backups`. They hold accounts, bins and search data. They do not hold videos, sign-ins for network and cloud storage, or the bucket's recovery key. They are on the same disk, so copy them somewhere else, encrypted. Restore with `./python.sh -m kirinuki restore FILE` while the app is stopped.
+- **Updates** are under **Admin, Server**. Kirinuki fetches the new version, compares it with the release's checksums, lets it open a copy of the database, and only then closes and starts again as the new version. If any of that fails, the old version stays. A copy made with git moves to the version's tag, unless its files were changed by hand. On a machine that only does work for a server, stop it, run `kirinuki update` (or `./python.sh -m kirinuki update`), and start it again.
+- **Backups** are made daily in `data/backups`, unless you turn that off under **Admin, Backups**. Before an update there is always one. They hold accounts, bins and index data. They do not hold videos, sign-ins for network and cloud storage, or the bucket's recovery key. They are on the same disk, so copy them somewhere else, encrypted. Restore with `./python.sh -m kirinuki restore FILE` while the app is stopped.
 - **Monitoring:** `GET /api/health` answers 200 while all is well.
 - **Logs** are in `data/logs`, and under Admin, Log. When something fails, people see a reference number that is also in the log.
 - **Upgrades:** the database is upgraded when the app starts, after a copy is saved as `before-upgrade-...db`. That copy is deleted after 30 days. Upgrade other machines at the same time: a machine with another version gets no work.

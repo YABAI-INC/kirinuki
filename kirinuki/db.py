@@ -143,6 +143,27 @@ ALTER TABLE users DROP COLUMN plan_id;
 ALTER TABLE users DROP COLUMN plan_state;
 ALTER TABLE users DROP COLUMN plan_until;
 DROP TABLE plans;
+""", """
+CREATE TABLE people_folders(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, name TEXT NOT NULL);
+CREATE INDEX people_folders_user ON people_folders(user_id);
+ALTER TABLE people ADD COLUMN folder_id INTEGER REFERENCES people_folders ON DELETE SET NULL;
+ALTER TABLE people ADD COLUMN place INTEGER;
+CREATE TABLE people_apart(a INTEGER NOT NULL REFERENCES people ON DELETE CASCADE, b INTEGER NOT NULL REFERENCES people ON DELETE CASCADE, PRIMARY KEY(a, b)) WITHOUT ROWID;
+CREATE INDEX people_apart_b ON people_apart(b);
+ALTER TABLE videos ADD COLUMN faces_twice INTEGER NOT NULL DEFAULT 0;
+UPDATE videos SET faces_twice=1 WHERE (SELECT count(DISTINCT kind) FROM faces WHERE video_id=videos.id)>1;
+""", """
+ALTER TABLE connections ADD COLUMN near INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE people_log(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, at REAL NOT NULL DEFAULT (unixepoch()), kind TEXT NOT NULL, batch TEXT, undone REAL, data TEXT NOT NULL);
+CREATE INDEX people_log_user ON people_log(user_id, id);
+CREATE INDEX people_log_batch ON people_log(batch);
+UPDATE videos SET faces_twice=faces_twice|2 WHERE EXISTS(SELECT 1 FROM faces WHERE video_id=videos.id AND kind='real' AND sure<.87);
+""", """
+ALTER TABLE jobs ADD COLUMN started REAL;
+CREATE TABLE paces(kind TEXT NOT NULL, how TEXT NOT NULL, worker INTEGER NOT NULL, seconds REAL NOT NULL, work REAL NOT NULL, PRIMARY KEY(kind, how, worker)) WITHOUT ROWID;
+INSERT INTO paces SELECT kind, CASE kind WHEN 'speech' THEN json_extract(opts,'$.speech_model')||' '||json_extract(opts,'$.speech_task') ELSE '' END, 0, sum(seconds),
+  sum(max(duration,1)*CASE kind WHEN 'compress' THEN width*height/1e6 ELSE 1 END) FROM jobs JOIN videos v ON v.id=video_id
+  WHERE status='done' AND seconds>0 AND codec<>'photo' AND duration>0 AND width>0 AND (kind<>'speech' OR json_extract(opts,'$.speech_model')||json_extract(opts,'$.speech_task') IS NOT NULL) GROUP BY 1,2;
 """]
 _local, _once, _ready = threading.local(), threading.Lock(), False
 

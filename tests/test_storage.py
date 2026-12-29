@@ -114,11 +114,41 @@ def test_people_cannot_reach_the_servers_own_network(world, monkeypatch):
     monkeypatch.setattr(storage.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 0)), (0, 0, 0, "", ("10.0.0.1", 0))])
     with pytest.raises(HTTPException):
         storage._address("mixed.example", u)
+    monkeypatch.undo()
+    # On the server's network themselves they may add its devices, but not the server's own insides, and not from outside later
+    monkeypatch.setattr(storage.auth, "near", lambda q: True)
+    monkeypatch.setattr(storage, "_try", lambda *a: None)
+    at = lambda host: ivy.post("/api/storage/connections", json=dict(kind="smb", fields=dict(host=host)))  # noqa: E731
+    for host in ("127.0.0.1", "localhost", "169.254.169.254", "::1", "::ffff:127.0.0.1", "0.0.0.0"):
+        assert at(host).status_code == 403, host
+    cid = at("192.168.1.20").json()["id"]
+    monkeypatch.setattr(storage.auth, "near", lambda q: False)
+    assert storage.ready(cid)["near"] and at("192.168.1.20").status_code == 403
+    assert ivy.patch(f"/api/storage/connections/{cid}", json=dict(fields=dict(host="192.168.1.20", port="22"))).status_code == 403
+    run("UPDATE connections SET host='nas.example' WHERE id=?", cid)
+    monkeypatch.setattr(storage.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("192.168.1.99", 0))])
+    with pytest.raises(HTTPException, match="new address"):  # its name now leads to another device
+        storage.ready(cid)
+    settings.put("storage", "public")
+    with pytest.raises(HTTPException, match="private"):  # an admin has forbidden it since
+        storage.ready(cid)
+    ivy.delete(f"/api/storage/connections/{cid}")
     settings.put("storage", "off")
     try:
         assert ivy.get("/api/storage").json()["allowed"] == []
     finally:
         settings.put("storage", "public")
+
+
+def test_who_is_on_the_servers_network(monkeypatch):
+    from starlette.requests import Request
+    monkeypatch.setattr(storage.auth, "_gateway", lambda: {"172.17.0.1"})
+    near = lambda at, **h: storage.auth.near(Request(dict(type="http", client=(at, 1), headers=[(k.replace("_", "-").encode(), v.encode()) for k, v in h.items()])))  # noqa: E731
+    assert near("192.168.1.5") and near("10.1.2.3") and near("::ffff:192.168.1.5") and near("192.168.1.5", x_forwarded_for="192.168.1.5")
+    for at in ("8.8.8.8", "127.0.0.1", "::1", "172.17.0.1", "100.100.1.1", "169.254.1.1", "testclient", ""):
+        assert not near(at), at
+    for h in (dict(x_forwarded_for="8.8.8.8"), dict(x_forwarded_for="192.168.1.5, 8.8.8.8"), dict(x_forwarded_for="unknown"), dict(cf_connecting_ip="8.8.8.8"), dict(via="1.1 proxy"), dict(forwarded="for=8.8.8.8")):
+        assert not near("192.168.1.2", **h), h
 
 
 def test_a_network_folder_lives_in_the_tree(world, sample):
@@ -195,7 +225,7 @@ def test_backup_never_deletes_and_never_wipes(world, near):
     assert (far / "up/sub/b.mkv").exists() and not (far / "up/notes.txt").exists()
     (root / "a.mkv").unlink()
     hal.post(f"/api/syncs/{sid}/run")
-    assert synced(hal, sid)["message"] == "Nothing had changed" and (far / "up/a.mkv").exists()
+    assert synced(hal, sid)["message"] == "No changes" and (far / "up/a.mkv").exists()
     hal.patch(f"/api/syncs/{sid}", json=dict(deletes=True))
     hal.post(f"/api/syncs/{sid}/run")
     assert synced(hal, sid)["ok"] == 1 and not (far / "up/a.mkv").exists()
@@ -203,7 +233,7 @@ def test_backup_never_deletes_and_never_wipes(world, near):
     shutil.move(root / "sub", root.parent / "elsewhere")  # as if the drive had been unplugged
     hal.post(f"/api/syncs/{sid}/run")
     s = synced(hal, sid)
-    assert s["ok"] == 0 and "Nothing was changed" in s["message"] and (far / "up/sub/b.mkv").exists()
+    assert s["ok"] == 0 and "No changes were made" in s["message"] and (far / "up/sub/b.mkv").exists()
 
 
 def files_trash():
@@ -250,7 +280,7 @@ def test_bringing_videos_in_respects_the_limit(world, sample):
         assert ivy.post("/api/syncs", json=dict(root=0, path="In", connection=cid, remote="in", mode="down")).status_code == 404
         assert ivy.post("/api/syncs", json=dict(root=0, path="In", connection=c2, remote="in", mode="down", videos_only=False)).status_code == 403
         sid = ivy.post("/api/syncs", json=dict(root=0, path="In", connection=c2, remote="in", mode="down")).json()["id"]
-        assert "does not fit" in synced(ivy, sid)["message"] and ivy.get("/api/videos").json() == []
+        assert "exceeds your quota" in synced(ivy, sid)["message"] and ivy.get("/api/videos").json() == []
         run("UPDATE users SET quota=NULL WHERE id=?", ivy_id)
         ivy.post(f"/api/syncs/{sid}/run")
         assert synced(ivy, sid)["message"] == "Copied 1 file, 1 new video" and ivy.get("/api/videos").json()[0]["collection"] == "In"

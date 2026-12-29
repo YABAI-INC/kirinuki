@@ -26,13 +26,13 @@ export function Review({ token }: { token: string }) {
     const f = (e: KeyboardEvent) => { if ((e.target as HTMLElement).closest('input, textarea, select, video')) return; if (e.key === 'ArrowRight') setAt(i => Math.min(count - 1, i + 1)); if (e.key === 'ArrowLeft') setAt(i => Math.max(0, i - 1)) }
     addEventListener('keydown', f); return () => removeEventListener('keydown', f)
   }, [count])
-  if (locked) return <main className="review-door"><h1>This link has a password</h1><p>Whoever sent you the link can tell you what it is.</p>
+  if (locked) return <main className="review-door"><h1>This link is password-protected</h1><p>Request the password from the sender of the link.</p>
     <Form button="Open" send={async () => { await api('POST', `${base}/unlock`, { password: pw }); await load() }}><Text label="Password" type="password" autoFocus required value={pw} set={setPw} /></Form></main>
   if (!show) return <p className="empty">{err || 'Loading'}</p>
-  if (!count) return <p className="empty">There are no clips in here yet.</p>
+  if (!count) return <p className="empty">This bin contains no clips.</p>
   const i = Math.min(at, count - 1), c = show.clips[i], notes = show.notes.filter(n => n.clip_id === c.id), words = notes.filter(n => !n.verdict), votes = notes.filter(n => n.verdict)
   const mine = votes.find(n => n.mine)?.verdict, decided = new Set(show.notes.filter(n => n.mine && n.verdict).map(n => n.clip_id)).size
-  const say = (what: object) => { const n = name.trim(); if (!n) { document.getElementById('review-name')?.focus(); throw new Error('Enter your name first, so that they know who said it') } return api('POST', `${base}/notes`, { clip: c.id, name: n, visitor: me, ...what }).then(load) }
+  const say = (what: object) => { const n = name.trim(); if (!n) { document.getElementById('review-name')?.focus(); throw new Error('Enter your name to identify your feedback') } return api('POST', `${base}/notes`, { clip: c.id, name: n, visitor: me, ...what }).then(load) }
   const title = (x: Seen, n: number) => x.name ? tidy(x.name) : `Clip ${n + 1}`
   return <main className="review">
     <header className="head"><h1>{show.title}</h1><span>{plural(count, 'clip')}{show.comments && decided > 0 && `, ${decided} decided`}</span>
@@ -58,7 +58,7 @@ export function Review({ token }: { token: string }) {
     <ol className="strip">{show.clips.map((x, n) => { const v = show.notes.filter(k => k.clip_id === x.id), own = v.find(k => k.mine && k.verdict)?.verdict, said = v.filter(k => !k.verdict).length
       return <li key={x.id}><button className="shot" aria-current={n === i || undefined} aria-label={`${title(x, n)}${own ? ', ' + VERDICT[own as 'yes'].toLowerCase() : ''}`} onClick={() => setAt(n)}><Thumb src={`${media}/thumb/${x.id}`} /><span className="len">{x.seconds.toFixed(1)} s</span>{own && <i className={own} />}</button>
         <small>{n + 1}{said > 0 && `, ${plural(said, 'comment')}`}</small></li> })}</ol>
-    <footer>{show.expires && <span>This link ends on {new Date(show.expires * 1000).toLocaleDateString()}. </span>}<a href={SOURCE} target="_blank" rel="noreferrer">Shown with Kirinuki</a></footer>
+    <footer>{show.expires && <span>This link expires on {new Date(show.expires * 1000).toLocaleDateString()}. </span>}<a href={SOURCE} target="_blank" rel="noreferrer">Powered by Kirinuki</a></footer>
   </main>
 }
 
@@ -70,24 +70,24 @@ export function ShareBin({ id, close }: { id: number; close: () => void }) {
   const load = useCallback(() => api<NonNullable<typeof all>>('GET', `/bins/${id}/reviews`).then(setAll, e => setErr(errorText(e))), [id])
   useEffect(() => { load() }, [load])
   return <Modal title="Review links" wide close={close}>
-    <p>Anybody with a link can watch the clips in this bin, without an account, and always sees the bin as it is now. The link opens nothing else.</p>
-    {all && !all.reachable && <p className="notice">{all.local ? <>Only this computer can reach Kirinuki at the moment. Turn on sharing under <a href="#/settings/computer">Settings, This computer</a> first.</> : 'This address may only work on this computer.'}</p>}
+    <p>Anyone with the link can view the clips in this bin without an account. The link always shows the current contents and grants no other access.</p>
+    {all && !all.reachable && <p className="notice">{all.local ? <>Kirinuki is currently reachable from this computer only. Enable network sharing under <a href="#/settings/computer">Settings, This computer</a> first.</> : 'This address may be reachable from this computer only.'}</p>}
     {err && <p className="error">{err}</p>}
     {all?.links.map(l => <div key={l.id} className="review-link">
-      {l.over ? <p><b>{l.title || 'Link'}</b> has ended.</p> : <>{l.title && <b>{l.title}</b>}<Copy text={l.url} label="Copy link" /></>}
-      <p className="row"><small>Made {ago(l.created)}, {l.seen ? `last opened ${ago(l.seen)}` : 'not opened yet'}, {plural(l.said, 'comment')}{l.password && ', password'}{l.download ? ', downloads' : ''}{!l.over && (l.expires ? `, ends ${new Date(l.expires * 1000).toLocaleDateString()}` : ', never ends')}</small>
+      {l.over ? <p><b>{l.title || 'Link'}</b> has expired.</p> : <>{l.title && <b>{l.title}</b>}<Copy text={l.url} label="Copy link" /></>}
+      <p className="row"><small>Created {ago(l.created)}, {l.seen ? `last opened ${ago(l.seen)}` : 'not opened'}, {plural(l.said, 'comment')}{l.password && ', password'}{l.download ? ', downloads' : ''}{!l.over && (l.expires ? `, expires ${new Date(l.expires * 1000).toLocaleDateString()}` : ', no expiry')}</small>
         <button className="link" onClick={() => setEnding(l)}>Delete</button></p></div>)}
     <h3>New link</h3>
-    <Form button="Make link" send={async () => { await api('POST', `/bins/${id}/reviews`, { days: days ? +days : null, password, download, comments, details, title }); setPassword(''); setTitle(''); await load() }}>
-      <div className="pair"><Text label="Title, if not the bin's name" maxLength={80} value={title} set={setTitle} /><Select label="Ends after" value={days} set={setDays} options={[['1', '1 day'], ['7', '7 days'], ['14', '14 days'], ['30', '30 days'], ['90', '90 days'], ['365', '1 year'], ['', 'Never']]} /></div>
-      <Text label="Password, if you want one" maxLength={200} autoComplete="new-password" value={password} set={setPassword} />
-      <Toggle on={comments} set={setComments}>Comments and approval</Toggle>
-      <Toggle on={download} set={setDownload}>Downloads</Toggle>
-      <Toggle on={details} set={setDetails} hint="Off: clips are only numbered">Show file names and your notes</Toggle></Form>
-    {ending && <Confirm title="Delete this link?" button="Delete link" close={() => setEnding(null)} go={async () => { await api('DELETE', `/bins/${id}/reviews/${ending.id}`); await load() }}><p>It stops working at once. {ending.said > 0 && `Its ${plural(ending.said, 'comment')} will be deleted too.`}</p></Confirm>}
+    <Form button="Create link" send={async () => { await api('POST', `/bins/${id}/reviews`, { days: days ? +days : null, password, download, comments, details, title }); setPassword(''); setTitle(''); await load() }}>
+      <div className="pair"><Text label="Title (defaults to the bin name)" maxLength={80} value={title} set={setTitle} /><Select label="Expires after" value={days} set={setDays} options={[['1', '1 day'], ['7', '7 days'], ['14', '14 days'], ['30', '30 days'], ['90', '90 days'], ['365', '1 year'], ['', 'Never']]} /></div>
+      <Text label="Password (optional)" maxLength={200} autoComplete="new-password" value={password} set={setPassword} />
+      <Toggle on={comments} set={setComments}>Allow comments and approval</Toggle>
+      <Toggle on={download} set={setDownload}>Allow downloads</Toggle>
+      <Toggle on={details} set={setDetails} hint="When off, clips are identified by number only">Show file names and notes</Toggle></Form>
+    {ending && <Confirm title="Delete this link?" button="Delete link" close={() => setEnding(null)} go={async () => { await api('DELETE', `/bins/${id}/reviews/${ending.id}`); await load() }}><p>The link stops working immediately. {ending.said > 0 && `Its ${plural(ending.said, 'comment')} will be deleted too.`}</p></Confirm>}
   </Modal>
 }
 
 /** Under a clip in its owner's bin: what reviewers said. */
 export const Said = ({ all, forget }: { all: Feedback[]; forget: (id: number) => void }) => all.length ? <ul className="said">{all.map(n =>
-  <li key={n.id} className={n.verdict}><b>{n.name}</b> {n.verdict ? VERDICT[n.verdict].toLowerCase() + ' this' : <>{n.at !== null && <time>{moment(n.at)} </time>}{n.text}</>}<button className="quiet" aria-label={`Delete what ${n.name} said`} onClick={() => forget(n.id)}>Delete</button></li>)}</ul> : null
+  <li key={n.id} className={n.verdict}><b>{n.name}</b> {n.verdict ? VERDICT[n.verdict].toLowerCase() + ' this' : <>{n.at !== null && <time>{moment(n.at)} </time>}{n.text}</>}<button className="quiet" aria-label={`Delete the feedback from ${n.name}`} onClick={() => forget(n.id)}>Delete</button></li>)}</ul> : null

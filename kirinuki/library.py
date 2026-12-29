@@ -15,7 +15,7 @@ DEFAULTS = dict(visual=True, subtitles=True, speech="auto", every=1.0, sensitivi
                 compress=False, compress_quality=26, people="off", screen=False, photos=False)
 SOURCES = ("subtitles", "speech", "screen")  # where a line of text comes from
 KINDS = ("glance", "visual", "subtitles", "speech", "people", "screen", "compress")
-PEOPLE = ("auto", "real", "drawn", "both")
+PEOPLE = ("auto", "real", "drawn", "both")  # "both" is what older versions stored; it is decided for each shot now, as with "auto"
 
 
 def options(given=None):
@@ -35,9 +35,16 @@ def options(given=None):
     return o
 
 
-def for_uploads(o):
-    """Uploads are always compressed, unless whoever runs the server has turned that off for everybody."""
-    return {**o, "compress": settings.get("compress_uploads"), "compress_quality": settings.get("compress_quality")}
+def may_compress(u):
+    """Who can choose whether their uploads are compressed: admins, and everybody if an admin has allowed it"""
+    return bool(u["admin"]) or settings.get("user_compress")
+
+
+def for_uploads(o, given, u):
+    """Uploads are compressed as the server is set, unless somebody who can choose has asked for something else."""
+    for k, name in (("compress", "compress_uploads"), ("compress_quality", "compress_quality")):
+        o[k] = o[k] if k in given and may_compress(u) else settings.get(name)
+    return {**o, "compress": bool(o["compress"])}
 
 
 def enqueue(video_id, opts, kinds=KINDS):
@@ -109,13 +116,33 @@ def in_bucket():
     return bool(one("SELECT 1 FROM settings WHERE key='bucket'"))
 
 
+ROOT_MARK = ".kirinuki-user-folders"  # holds a word that only this server's database knows
+
+
+def _root():
+    r = one("SELECT value FROM settings WHERE key='upload_root'")
+    return json.loads(r["value"]) if r else None
+
+
+def disk_root():
+    """The folder on this server that holds one folder for each user. An admin can choose it, see bucket.py."""
+    r = _root()
+    return Path(r["path"]) if r else config.DATA / "uploads"
+
+
 def uploads(user_id):
-    return (BUCKET() if in_bucket() else config.DATA / "uploads") / str(user_id)
+    return (BUCKET() if in_bucket() else disk_root()) / str(user_id)
 
 
 def uploads_ready():
-    """False while uploads live in a bucket that is not connected. Nothing may be written then: it would land beneath the mount."""
-    return not in_bucket() or os.path.ismount(BUCKET())
+    """False while uploads live in a bucket or on a drive that is not connected. Nothing may be written then: it would land beneath the mount."""
+    if in_bucket():
+        return os.path.ismount(BUCKET())
+    r = _root()
+    try:
+        return not r or (Path(r["path"]) / ROOT_MARK).read_text() == r["mark"]
+    except OSError:
+        return False
 
 
 def gone(path):
@@ -154,7 +181,7 @@ def scan(folder_id, forget=True, user_id=None, calm=0):
         f = one("SELECT * FROM folders WHERE id=?", folder_id)
     root, opts = Path(f["path"]), options(json.loads(f["opts"]))
     if f["connection_id"] and not os.path.ismount(root):
-        raise FileNotFoundError("This network folder is not connected right now")
+        raise FileNotFoundError("This network folder is not connected")
     if not root.is_dir():
         raise FileNotFoundError(f"{root} is not available")
     known = {r["path"]: r for r in rows("SELECT id,path,size,mtime,name,missing FROM videos WHERE folder_id IS ? AND user_id=?", folder_id, f["user_id"]) if nowhere(f["user_id"]) not in Path(r["path"]).parents}
@@ -227,7 +254,7 @@ def swap(v, tmp):
     dst, new = src.with_suffix(".mkv"), media.probe(tmp)
     second_copy(src)
     if os.stat(src).st_size != v["size"]:
-        raise RuntimeError("The file has changed meanwhile, so it was left as it is")
+        raise RuntimeError("The file was modified during processing and has not been replaced")
     try:
         os.replace(tmp, dst)
     except OSError as e:
@@ -240,7 +267,7 @@ def swap(v, tmp):
                 b.flush()
                 os.fsync(b.fileno())
             if near.stat().st_size != new["size"]:
-                raise RuntimeError("The copy came out a different size, so the original was kept")
+                raise RuntimeError("The copy differs in size, so the original was kept")
             os.replace(near, dst)
         finally:
             near.unlink(missing_ok=True)

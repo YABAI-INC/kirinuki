@@ -46,11 +46,21 @@ export const Tabs = <T extends string>({ at, tabs, base }: { at: T; tabs: Record
   <nav className="tabs">{(Object.keys(tabs) as T[]).map(t => <a key={t} href={`#/${base}/${t}`} aria-current={t === at ? 'page' : undefined}>{tabs[t]}</a>)}</nav>
 
 // ---- windows
+/** Closes an open menu on a click elsewhere or Esc, which gives the focus back to its button. */
+export function useMenu(box: React.RefObject<HTMLElement | null>, open: boolean, set: (b: boolean) => void) {
+  useEffect(() => {
+    if (!open) return
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) set(false) }, key = (e: KeyboardEvent) => { if (e.key === 'Escape') { set(false); box.current?.querySelector('button')?.focus() } }
+    addEventListener('pointerdown', out); addEventListener('keydown', key)
+    return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', key) }
+  }, [open])
+}
+/** Closes only with a button in it or Esc: a click beside it would throw away what was typed. */
 export function Modal({ title, close, children, wide }: { title: string; close: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close() }, [])
-  return <dialog ref={ref} className={wide ? 'wide' : ''} aria-label={title} onCancel={e => { e.preventDefault(); close() }} onMouseDown={e => e.target === ref.current && close()}>
-    <div className="sheet"><header><h2>{title}</h2><button className="quiet" onClick={close}>Close</button></header>{children}</div></dialog>
+  return <dialog ref={ref} className={wide ? 'wide' : ''} aria-label={title} onCancel={e => { e.preventDefault(); close() }}>
+    <div className="sheet"><header><h2>{title}</h2><button onClick={close}>Close</button></header>{children}</div></dialog>
 }
 export function Confirm({ title, children, button, go, close }: { title: string; children: ReactNode; button: string; go: () => Promise<unknown>; close: () => void }) {
   return <Modal title={title} close={close}><Form danger button={button} send={async () => { await go(); close() }}>{children}</Form></Modal>

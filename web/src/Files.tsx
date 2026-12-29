@@ -8,8 +8,8 @@ import { AlteredDialog, DetailsDialog, download, dropped, Reprocess, Tags, Up, U
 import { Watch } from './Watch'
 
 const VIEW: View = { sort: 'name', names: 'tidy', pictures: true, details: true }
-const SHOW: Record<string, [string, (v: Video) => boolean]> = { all: ['Everything', () => true], waiting: ['In the queue', v => Object.values(v.jobs).some(j => ['queued', 'running'].includes(j.status))],
-  bare: ['Not indexed yet', v => !v.visual], bad: ['With problems', v => Object.values(v.jobs).some(j => j.status === 'error')], gone: ['File missing', v => !!v.missing], photos: ['Photos', v => v.codec === 'photo'] }
+const SHOW: Record<string, [string, (v: Video) => boolean]> = { all: ['Everything', () => true], waiting: ['Queued', v => Object.values(v.jobs).some(j => ['queued', 'running'].includes(j.status))],
+  bare: ['Not indexed', v => !v.visual], bad: ['Failed', v => Object.values(v.jobs).some(j => j.status === 'error')], gone: ['File not found', v => !!v.missing], photos: ['Photos', v => v.codec === 'photo'] }
 type Moved = { moved: { root: number; path: string; was: Place }[]; task: number | null }
 type Dialog = { kind: 'folder' | 'connections' | 'trash'; connection?: number } | { kind: 'move' | 'delete'; nodes: Node[] } | { kind: 'upload'; to: Place } | { kind: 'altered'; go: () => Promise<unknown> } | { kind: 'again' | 'tags'; ids: number[] } | { kind: 'details' | 'watch'; id: number } | { kind: 'sync' | 'unlink' | 'where'; node: Node }
 
@@ -71,7 +71,7 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
 
   const move = async (what: Place[], to: Place, back = false) => act(async () => {
     const r = await api<Moved>('POST', '/files/move', { items: what, ...to })
-    if (r.moved.length && !r.task) toast(back ? 'Put back' : `Moved ${plural(r.moved.length, 'item')}`, false, undefined, back ? undefined : ['Undo', () => undo(r.moved)])
+    if (r.moved.length && !r.task) toast(back ? 'Restored' : `Moved ${plural(r.moved.length, 'item')}`, false, undefined, back ? undefined : ['Undo', () => undo(r.moved)])
     if (to.path || to.root) setOpen(s => s.add(keyOf(to)))
     setMarked(new Set())
   })
@@ -95,13 +95,13 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
   const remove = async (nodes: Node[]) => {
     const r = await api<{ videos: number; trash: { root: number; batch: string }[] }>('POST', '/files/delete', { items: nodes.map(place) })
     setMarked(new Set()); await fresh()
-    toast(r.trash.length ? 'Moved to the trash' : 'Deleted', false, undefined, r.trash.length ? ['Undo', () => act(async () => { for (const t of r.trash) await api('POST', '/files/restore', t) }, 'Restored. The videos are being indexed again.')] : undefined)
+    toast(r.trash.length ? 'Moved to trash' : 'Deleted', false, undefined, r.trash.length ? ['Undo', () => act(async () => { for (const t of r.trash) await api('POST', '/files/restore', t) }, 'Restored. The videos are queued for indexing.')] : undefined)
   }
   /** Uploads one after the other. More can be added while it runs. `o` is missing when files were dropped without opening the upload window. */
   const send = async (files: Up[], to: Place, o?: IndexOpts): Promise<unknown> => {
     const good = files.filter(f => VIDEO.test(f.file.name)), opts = o ?? uploadOptions(me)
-    if (!good.length) return toast('None of those are videos or photos', true)
-    if (!o && !to.root && me.compress_uploads && !me.told) return setDialog({ kind: 'altered', go: () => send(files, to, opts) })
+    if (!good.length) return toast('No supported video or photo files selected', true)
+    if (!o && !to.root && opts.compress && !me.told) return setDialog({ kind: 'altered', go: () => send(files, to, opts) })
     line.current.push(...good.map(up => ({ up, to: { root: to.root, path: [to.path, up.dir].filter(Boolean).join('/') }, o: opts })))
     if (halt.current) return
     halt.current = new AbortController()
@@ -111,12 +111,12 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
     for (let x; !signal.aborted && (x = line.current.shift());) {
       const { file } = x.up, tell = (part: number, waiting: boolean) => setSending({ name: file.name, part, waiting, left: line.current.length + 1 })
       tell(0, false)
-      try { const r = await uploadFile(file, x.to.path, x.o, tell, x.to.root, signal); if (r.have) had.push(r.have.name); else { sent++; smaller ||= !x.to.root && me.compress_uploads } } catch (e) { if (!signal.aborted) toast(`${file.name}: ${errorText(e)}`, true) }
+      try { const r = await uploadFile(file, x.to.path, x.o, tell, x.to.root, signal); if (r.have) had.push(r.have.name); else { sent++; smaller ||= !x.to.root && x.o.compress } } catch (e) { if (!signal.aborted) toast(`${file.name}: ${errorText(e)}`, true) }
       await fresh().catch(() => {})
     }
     removeEventListener('beforeunload', hold); line.current = []; halt.current = null; setSending(null)
-    if (sent) { setOpen(s => s.add(keyOf(to))); toast(`Added ${plural(sent, 'file')}${smaller ? '. Each is indexed, then compressed if that saves space.' : ''}`) }
-    if (had.length) toast(had.length === 1 ? `You already have this file: ${tidy(had[0])}` : `${had.length} files were already here, so they were not uploaded again`)
+    if (sent) { setOpen(s => s.add(keyOf(to))); toast(`Added ${plural(sent, 'file')}${smaller ? '. Files are indexed, then compressed where this saves space.' : ''}`) }
+    if (had.length) toast(had.length === 1 ? `Already in your library: ${tidy(had[0])}` : `${had.length} duplicate files were skipped`)
   }
   const choose = (p: Place) => setDialog({ kind: 'upload', to: p })
   const videosOf = (ids: number[]) => { const s = new Set(ids); return videos.filter(v => s.has(v.id)) }
@@ -124,7 +124,7 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
   const scan = (ids: number[]) => act(async () => {
     let added = 0, gone = 0, moved = 0, later = false
     for (const id of ids) { const r = await api<{ added?: number; removed?: number; moved?: number; task?: number }>('POST', `/folders/${id}/scan`); added += r.added ?? 0; gone += r.removed ?? 0; moved += r.moved ?? 0; later ||= !!r.task }
-    if (!later || added || gone || moved) toast(added || gone || moved ? [added && `${added} new`, moved && `${moved} moved`, gone && `${gone} gone`].filter(Boolean).join(', ') : 'Everything is up to date')
+    if (!later || added || gone || moved) toast(added || gone || moved ? [added && `${added} new`, moved && `${moved} moved`, gone && `${gone} removed`].filter(Boolean).join(', ') : 'No changes found')
   })
 
   // ---- menus
@@ -132,21 +132,21 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
   const items = (n: Node): Item[] => {
     const many = pickFrom(n), ro = many.some(x => x.root.read_only), ids = [...new Set(many.flatMap(x => x.ids))], roots = many.some(x => x.kind === 'root')
     const wait = videosOf(ids).flatMap(v => Object.values(v.jobs)).filter(j => j.status === 'queued').map(j => j.id)
-    const work: Item[] = [[ids.length > 1 ? `Download ${plural(ids.length, 'video')}` : 'Download', () => download(videosOf(ids)), !ids.length], ['Process again…', () => setDialog({ kind: 'again', ids }), !ids.length], ['Tags…', () => setDialog({ kind: 'tags', ids }), !ids.length], ...(wait.length ? [['Move to front of queue', () => act(() => api('POST', '/jobs/front', { ids: wait }), 'Moved to the front')] as Item] : []), null]
-    if (many.length > 1) return [...work, ['Search only in these', () => setTicked({ all: false, except: ids }), !ids.length], ['Tick', () => setTicked(tick(ticked, ids, true))], ['Untick', () => setTicked(tick(ticked, ids, false))], null,
+    const work: Item[] = [[ids.length > 1 ? `Download ${plural(ids.length, 'video')}` : 'Download', () => download(videosOf(ids)), !ids.length], ['Reindex…', () => setDialog({ kind: 'again', ids }), !ids.length], ['Tags…', () => setDialog({ kind: 'tags', ids }), !ids.length], ...(wait.length ? [['Prioritize in queue', () => act(() => api('POST', '/jobs/front', { ids: wait }), 'Moved to the front of the queue')] as Item] : []), null]
+    if (many.length > 1) return [...work, ['Limit search to selection', () => setTicked({ all: false, except: ids }), !ids.length], ['Include in search', () => setTicked(tick(ticked, ids, true))], ['Exclude from search', () => setTicked(tick(ticked, ids, false))], null,
       ['Move to…', () => setDialog({ kind: 'move', nodes: many }), ro || roots], ['Delete…', () => setDialog({ kind: 'delete', nodes: many }), ro || roots]]
-    const s = syncs.get(n.key), out: Item[] = [...(n.kind === 'video' ? [['Watch', () => watch(n.video!.id), false, 'Enter'], ['Details and title…', () => details(n.video!.id)]] as Item[] : []), ...work, [n.kind === 'video' ? 'Search only in this video' : 'Search only in this folder', () => setTicked({ all: false, except: n.ids }), !n.ids.length], null]
+    const s = syncs.get(n.key), out: Item[] = [...(n.kind === 'video' ? [['Watch', () => watch(n.video!.id), false, 'Enter'], ['Properties…', () => details(n.video!.id)]] as Item[] : []), ...work, [n.kind === 'video' ? 'Limit search to this video' : 'Limit search to this folder', () => setTicked({ all: false, except: n.ids }), !n.ids.length], null]
     if (n.kind !== 'video') out.push(['New folder', () => newFolder(place(n)), ro || !n.root.online], ['Upload here…', () => choose(place(n)), ro || !n.root.online])
     if (n.kind !== 'root') out.push([n.kind === 'video' ? 'Rename file' : 'Rename', () => setNaming(n.key), ro, 'F2'], ['Move to…', () => setDialog({ kind: 'move', nodes: [n] }), ro])
-    if (n.kind !== 'video' && ['uploads', 'local'].includes(n.root.kind)) out.push([s ? 'Sync settings…' : 'Sync with a service…', () => setDialog({ kind: 'sync', node: n })])
+    if (n.kind !== 'video' && ['uploads', 'local'].includes(n.root.kind)) out.push([s ? 'Sync settings…' : 'Set up sync…', () => setDialog({ kind: 'sync', node: n })])
     if (s) out.push(s.running ? ['Stop syncing', () => act(() => api('POST', `/syncs/${s.id}/stop`))] : ['Sync now', () => act(() => api('POST', `/syncs/${s.id}/run`))])
     if (n.kind === 'root') {
-      out.push(null, ['Look for changes', () => scan([n.root.id]), !n.root.online])
-      if (n.root.id && n.root.kind === 'local') out.push([mark(n.root.watch) + 'Add new files by itself', () => act(() => api('PATCH', `/folders/${n.root.id}`, { watch: !n.root.watch }))])
-      if (n.root.id) out.push([mark(n.root.photos) + 'Index photos as well', async () => { if (await act(() => api('PATCH', `/folders/${n.root.id}`, { photos: !n.root.photos }))) scan([n.root.id]) }])
+      out.push(null, ['Rescan for changes', () => scan([n.root.id]), !n.root.online])
+      if (n.root.id && n.root.kind === 'local') out.push([mark(n.root.watch) + 'Add new files automatically', () => act(() => api('PATCH', `/folders/${n.root.id}`, { watch: !n.root.watch }))])
+      if (n.root.id) out.push([mark(n.root.photos) + 'Include photos', async () => { if (await act(() => api('PATCH', `/folders/${n.root.id}`, { photos: !n.root.photos }))) scan([n.root.id]) }])
       if (n.root.id) {
-        out.push(['Change its name here', () => setNaming(n.key), false, 'F2'])
-        if (n.root.kind === 'local') { if (me.admin) out.push(['Change location…', () => setDialog({ kind: 'where', node: n })]) } else out.push([n.root.read_only ? 'Allow changes to its files' : 'Protect its files from changes', () => act(() => api('PATCH', `/folders/${n.root.id}`, { read_only: !n.root.read_only }))])
+        out.push(['Change display name', () => setNaming(n.key), false, 'F2'])
+        if (n.root.kind === 'local') { if (me.admin) out.push(['Change location…', () => setDialog({ kind: 'where', node: n })]) } else out.push([n.root.read_only ? 'Allow file changes' : 'Make read-only', () => act(() => api('PATCH', `/folders/${n.root.id}`, { read_only: !n.root.read_only }))])
         out.push(['Remove from Kirinuki…', () => setDialog({ kind: 'unlink', node: n })])
       }
     } else out.push(null, ['Delete…', () => setDialog({ kind: 'delete', nodes: [n] }), ro, 'Del'])
@@ -204,10 +204,10 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
     if (mine) { const what: Place[] = JSON.parse(mine); if (!what.every(w => w.root === p.root && parentOf(w.path) === p.path)) move(what, p) } else if (e.dataTransfer.files.length) dropped(e.dataTransfer).then(l => send(l, p), x => toast(errorText(x), true))
   }
 
-  const adding: Item[] = [['Upload…', () => choose(current && current.root.online && !current.root.read_only ? folderOf(current) : { root: 0, path: '' })], ...(me.admin ? [['Folder on the server…', () => setDialog({ kind: 'folder' })] as Item] : []),
-    ['Network or cloud folder…', () => setDialog({ kind: 'connections' })], null, ['New folder', () => newFolder(current && current.root.online && !current.root.read_only ? folderOf(current) : { root: 0, path: '' })], null, ['Trash…', () => setDialog({ kind: 'trash' })]]
-  const looks: Item[] = [...Object.entries(SHOW).map(([k, [t]]): Item => [mark(only === k) + t, () => { setOnly(k); setMarked(new Set()) }]), null, ...([['name', 'By name'], ['added', 'Newest first'], ['length', 'Longest first'], ['size', 'Largest first']] as const).map(([k, t]): Item => [mark(view.sort === k) + t, () => setView({ ...view, sort: k })]), null,
-    [mark(view.names === 'tidy') + 'Shorten names', () => setView({ ...view, names: view.names === 'tidy' ? 'full' : 'tidy' })], [mark(view.pictures) + 'Pictures', () => setView({ ...view, pictures: !view.pictures })], [mark(view.details) + 'Lengths and counts', () => setView({ ...view, details: !view.details })]]
+  const adding: Item[] = [['Upload…', () => choose(current && current.root.online && !current.root.read_only ? folderOf(current) : { root: 0, path: '' })], ...(me.admin ? [['Server folder (administrators only)…', () => setDialog({ kind: 'folder' })] as Item] : []),
+    ['Network or cloud storage…', () => setDialog({ kind: 'connections' })], null, ['New folder', () => newFolder(current && current.root.online && !current.root.read_only ? folderOf(current) : { root: 0, path: '' })], null, ['Trash…', () => setDialog({ kind: 'trash' })]]
+  const looks: Item[] = [...Object.entries(SHOW).map(([k, [t]]): Item => [mark(only === k) + t, () => { setOnly(k); setMarked(new Set()) }]), null, ...([['name', 'Name'], ['added', 'Date added, newest first'], ['length', 'Duration, longest first'], ['size', 'File size, largest first']] as const).map(([k, t]): Item => [mark(view.sort === k) + t, () => setView({ ...view, sort: k })]), null,
+    [mark(view.names === 'tidy') + 'Clean up file names', () => setView({ ...view, names: view.names === 'tidy' ? 'full' : 'tidy' })], [mark(view.pictures) + 'Thumbnails', () => setView({ ...view, pictures: !view.pictures })], [mark(view.details) + 'Durations and counts', () => setView({ ...view, details: !view.details })]]
   const picked = [...new Set(chosen.flatMap(n => n.ids))], solo = chosen.length === 1 ? chosen[0] : undefined, upTo: Place = current && current.root.online && !current.root.read_only && solo ? folderOf(solo) : { root: 0, path: '' }
   const nameOf = (p: Place) => [tree?.roots.find(r => r.id === p.root)?.name, ...p.path.split('/')].filter(Boolean).join(' / ')
   const films = list.filter(n => n.kind === 'video').map(n => n.video!), shown = dialog && 'id' in dialog ? videos.find(v => v.id === dialog.id) : undefined, spot = films.findIndex(v => v.id === shown?.id)
@@ -216,9 +216,9 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
   return <aside className="tree-box" aria-label="Files">
     <div className="files-bar"><input type="search" aria-label="Filter files" placeholder="Filter files" value={filter} onChange={e => { setFilter(e.target.value); if (box.current) box.current.scrollTop = 0 }} />
       <button className="tool" aria-label="Add" title="Add videos or folders" onClick={e => below(e, adding)}><Icon name="add" /></button>
-      <button className="tool" aria-label="View" title="Order and appearance" onClick={e => below(e, looks)}><Icon name="view" /></button>
-      <button className="tool" aria-label={open.size ? 'Close all folders' : 'Open all folders'} title={open.size ? 'Close all folders' : 'Open all folders'} onClick={() => setOpenList(open.size ? [] : [...all.values()].filter(n => n.kind !== 'video').map(n => n.key))}><Icon name="fold" /></button>
-      <button className="tool" aria-label="Look for changes" title="Look for files that were added, moved or removed elsewhere" onClick={() => scan(tree.roots.filter(r => r.online).map(r => r.id))}><Icon name="refresh" /></button></div>
+      <button className="tool" aria-label="View" title="Sorting and display options" onClick={e => below(e, looks)}><Icon name="view" /></button>
+      <button className="tool" aria-label={open.size ? 'Collapse all folders' : 'Expand all folders'} title={open.size ? 'Collapse all folders' : 'Expand all folders'} onClick={() => setOpenList(open.size ? [] : [...all.values()].filter(n => n.kind !== 'video').map(n => n.key))}><Icon name="fold" /></button>
+      <button className="tool" aria-label="Rescan for changes" title="Detect files that were added, moved or removed outside Kirinuki" onClick={() => scan(tree.roots.filter(r => r.online).map(r => r.id))}><Icon name="refresh" /></button></div>
     <div className="files-ticks"><span aria-live="polite">Searching {count === videos.length ? `all ${plural(count, 'video')}` : `${count} of ${plural(videos.length, 'video')}`}</span><button className="link" disabled={count === videos.length} onClick={() => setTicked({ all: true, except: [] })}>Select all</button><button className="link" disabled={!count} onClick={() => setTicked({ all: false, except: [] })}>Deselect all</button></div>
     <div ref={box} className="tree" role="tree" aria-label="Files to search" aria-multiselectable tabIndex={0} aria-activedescendant={current && `n-${current.key}`} onKeyDown={key} onScroll={e => setScroll(e.currentTarget.scrollTop)} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node)) leave() }}>
       <div style={{ height: list.length * H, position: 'relative' }}>{rows.map((n, i) => {
@@ -234,17 +234,17 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
           {n.kind === 'video' && view.pictures ? <span className="still"><Icon name="video" />{v!.visual || v!.duration ? <Thumb src={thumb(v!.id, v!.duration * 0.3, 160)} /> : null}</span> : <Icon name={n.kind === 'video' ? 'video' : n.kind === 'root' ? n.root.kind : isOpen && n.children.length ? 'open' : 'folder'} />}
           {naming === n.key ? <Naming name={n.name} file={n.kind === 'video'} done={x => rename(n, x)} /> : <span className="label">{n.kind === 'video' && label.length > 16 ? <><span>{label.slice(0, -9)}</span><span>{label.slice(-9)}</span></> : <span>{label}</span>}</span>}
           {s && <span className={'syncing' + (s.running ? ' live' : s.ok === 0 ? ' bad' : '')}><Icon name="sync" />{s.running && s.running.total > 0 && `${Math.round(100 * s.running.done / s.running.total)}%`}</span>}
-          {n.kind === 'root' && !n.root.online ? <small className="bad">{n.root.error ? 'Offline' : 'Connecting'}</small> : view.details && <small className={v?.missing ? 'bad' : undefined}>{v ? work(v) || (v.codec === 'photo' ? 'Photo' : clock(v.duration)) : n.root.looking && n.kind === 'root' ? 'Looking' : n.ids.length || ''}</small>}
+          {n.kind === 'root' && !n.root.online ? <small className="bad">{n.root.error ? 'Offline' : 'Connecting'}</small> : view.details && <small className={v?.missing ? 'bad' : undefined}>{v ? work(v) || (v.codec === 'photo' ? 'Photo' : clock(v.duration)) : n.root.looking && n.kind === 'root' ? 'Scanning' : n.ids.length || ''}</small>}
           <button className="dots" tabIndex={-1} aria-label={`More for ${label}`} onClick={e => { e.stopPropagation(); setAt(n.key); below(e, items(n)) }}><Icon name="more" /></button></div>
       })}</div>
-      {only !== 'all' && <p className="empty">{list.length ? '' : 'No videos like that. '}Showing only: {SHOW[only][0].toLowerCase()}. <button className="link" onClick={() => setOnly('all')}>Show all</button></p>}
-      {only === 'all' && filter && !list.length && <p className="empty">Nothing here is called that.</p>}
-      {!filter && !videos.length && <p className="empty">No videos yet. Drop files or folders here, or press Upload.</p>}
+      {only !== 'all' && <p className="empty">{list.length ? '' : 'No matching videos. '}Filter: {SHOW[only][0].toLowerCase()}. <button className="link" onClick={() => setOnly('all')}>Show all</button></p>}
+      {only === 'all' && filter && !list.length && <p className="empty">No files match this filter.</p>}
+      {!filter && !videos.length && <p className="empty">No videos yet. Drop files or folders here, or select Upload.</p>}
     </div>
-    {(running.length > 0 || sending || broken.length > 0) && <div className="files-tasks">{sending && <div><span className="row"><span className="name">{sending.waiting ? 'Waiting for the connection: ' : 'Uploading '}{sending.name}{sending.left > 1 && `, ${sending.left - 1} more after it`}</span><button className="link" onClick={() => halt.current?.abort()}>Stop</button></span><div className="meter"><i style={{ width: `${sending.part * 100}%` }} /></div></div>}
-      {broken.map(b => <div key={b.id}><span className="row"><span className="name" title={b.name}>{Math.floor(100 * b.at / b.size)}% of {b.name}</span><button className="link" onClick={() => act(() => api('DELETE', `/uploads/${b.id}`), 'Discarded')}>Discard</button></span><small>Not finished. Upload the same file again to carry on from there.</small></div>)}
+    {(running.length > 0 || sending || broken.length > 0) && <div className="files-tasks">{sending && <div><span className="row"><span className="name">{sending.waiting ? 'Waiting for connection: ' : 'Uploading '}{sending.name}{sending.left > 1 && `, ${sending.left - 1} more queued`}</span><button className="link" onClick={() => halt.current?.abort()}>Stop</button></span><div className="meter"><i style={{ width: `${sending.part * 100}%` }} /></div></div>}
+      {broken.map(b => <div key={b.id}><span className="row"><span className="name" title={b.name}>{Math.floor(100 * b.at / b.size)}% of {b.name}</span><button className="link" onClick={() => act(() => api('DELETE', `/uploads/${b.id}`), 'Discarded')}>Discard</button></span><small>Upload incomplete. Select the same file again to resume.</small></div>)}
       {running.map(t => <div key={t.id}><span className="row"><span className="name">{t.label}</span>{t.total > 0 && <button className="link" onClick={() => attempt(() => api('POST', `/tasks/${t.id}/stop`))}>Stop</button>}</span>{t.total > 0 && <div className="meter" title={`${bytes(t.done)} of ${bytes(t.total)}`}><i style={{ width: `${100 * t.done / t.total}%` }} /></div>}</div>)}</div>}
-    {chosen.length > 0 && <div className="files-acts" role="group" aria-label="With the selected files"><span className="name">{solo ? picked.length === 1 ? bytes(solo.size) : `${plural(picked.length, 'video')}, ${bytes(solo.size)}` : `${chosen.length} selected, ${bytes(videosOf(picked).reduce((s, v) => s + v.size, 0))}`}</span>
+    {chosen.length > 0 && <div className="files-acts" role="group" aria-label="Actions for the selected files"><span className="name">{solo ? picked.length === 1 ? bytes(solo.size) : `${plural(picked.length, 'video')}, ${bytes(solo.size)}` : `${chosen.length} selected, ${bytes(videosOf(picked).reduce((s, v) => s + v.size, 0))}`}</span>
       {solo?.video && <><button onClick={() => watch(solo.video!.id)}>Watch</button><button onClick={() => details(solo.video!.id)}>Details</button></>}<button disabled={!picked.length} onClick={() => download(videosOf(picked))}>Download</button><button aria-label="More for the selected files" onClick={e => below(e, items(chosen[0]))}>More</button></div>}
     <div className="files-acts"><span>{plural(videos.length, 'video')}, {bytes(me.stats.bytes)}</span><button className="primary" onClick={() => choose(upTo)}>Upload</button></div>
     {menu && <Menu {...menu} close={() => setMenu(null)} />}
@@ -261,13 +261,13 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
     {dialog?.kind === 'move' && <MoveDialog nodes={dialog.nodes} tops={tops} close={() => setDialog(null)} go={async to => { setDialog(null); await move(dialog.nodes.map(place), to) }} />}
     {dialog?.kind === 'delete' && <DeleteDialog nodes={dialog.nodes} close={() => setDialog(null)} go={() => remove(dialog.nodes)} videos={videos} />}
     {dialog?.kind === 'where' && <WhereDialog node={dialog.node} close={() => setDialog(null)} done={fresh} />}
-    {dialog?.kind === 'unlink' && <Confirm title={`Remove ${dialog.node.name} from Kirinuki?`} button="Remove" close={() => setDialog(null)} go={async () => { await api('DELETE', `/folders/${dialog.node.root.id}`); await fresh() }}><p>{dialog.node.root.path}</p><p>The files stay where they are. The search data for {plural(videos.filter(v => v.folder_id === dialog.node.root.id).length, 'video')} is removed, along with clips from them in your bins and any syncs of this folder.</p></Confirm>}
+    {dialog?.kind === 'unlink' && <Confirm title={`Remove ${dialog.node.name} from Kirinuki?`} button="Remove" close={() => setDialog(null)} go={async () => { await api('DELETE', `/folders/${dialog.node.root.id}`); await fresh() }}><p>{dialog.node.root.path}</p><p>The files are not deleted. The index data for {plural(videos.filter(v => v.folder_id === dialog.node.root.id).length, 'video')} is removed, along with associated clips in your bins and any sync configured for this folder.</p></Confirm>}
   </aside>
 }
 
-const work = (v: Video) => { const js = Object.values(v.jobs), r = js.find(j => j.status === 'running'); return v.missing ? 'Missing' : r ? `${Math.round(r.progress * 100)}%` : js.some(j => j.status === 'error') ? 'Failed' : !v.visual && js.some(j => j.status === 'queued') ? 'Waiting' : '' }
-const MODE = { up: 'Copied to', down: 'Copied from', both: 'Kept the same as' }
-const tip = (n: Node, s?: Sync) => [n.name, n.video ? `${n.video.codec === 'photo' ? `${n.video.width} × ${n.video.height}` : `${clock(n.video.duration)}, ${n.video.height}p`}, ${bytes(n.video.size)}${n.video.missing ? '\nThe file is missing' : ''}` : n.kind === 'root' ? n.root.error || n.root.path : '', !n.video && n.ids.length ? `${plural(n.ids.length, 'video')}, ${bytes(n.size)}` : '',
+const work = (v: Video) => { const js = Object.values(v.jobs), r = js.find(j => j.status === 'running'); return v.missing ? 'Not found' : r ? `${Math.round(r.progress * 100)}%` : js.some(j => j.status === 'error') ? 'Failed' : !v.visual && js.some(j => j.status === 'queued') ? 'Queued' : '' }
+const MODE = { up: 'Copied to', down: 'Copied from', both: 'Synced both ways with' }
+const tip = (n: Node, s?: Sync) => [n.name, n.video ? `${n.video.codec === 'photo' ? `${n.video.width} × ${n.video.height}` : `${clock(n.video.duration)}, ${n.video.height}p`}, ${bytes(n.video.size)}${n.video.missing ? '\nFile not found' : ''}` : n.kind === 'root' ? n.root.error || n.root.path : '', !n.video && n.ids.length ? `${plural(n.ids.length, 'video')}, ${bytes(n.size)}` : '',
   s ? `${MODE[s.mode]} ${s.service}: ${s.remote || '/'}. ${s.running?.state ?? s.message}` : ''].filter(Boolean).join('\n')
 
 function Tick({ on, some, off, label, set }: { on: boolean; some: boolean; off: boolean; label: string; set: (b: boolean) => void }) {
@@ -306,19 +306,19 @@ function MoveDialog({ nodes, tops, close, go }: { nodes: Node[]; tops: Node[]; c
   tops.filter(t => t.root.online && !t.root.read_only).forEach(add)
   return <Modal title={`Move ${nodes.length === 1 ? nodes[0].name : plural(nodes.length, 'item')} to`} close={close}><input type="search" autoFocus aria-label="Filter folders" placeholder="Filter folders" value={filter} onChange={e => setFilter(e.target.value)} />
     <ul className="table pick folders">{places.map(n => <li key={n.key}><button style={{ paddingLeft: filter ? undefined : 12 + (n.level - 1) * 16 }} onClick={() => go({ root: n.root.id, path: n.path })}><span className="name">{filter && n.path ? `${n.root.name} / ${n.path.split('/').join(' / ')}` : n.name}</span></button></li>)}</ul>
-    {nodes.some(n => n.root.id === 0) || tops.length > 1 ? <small>Moving to another drive or service copies the files first and removes the originals once each copy is complete.</small> : null}</Modal>
+    {nodes.some(n => n.root.id === 0) || tops.length > 1 ? <small>Moving to a different drive or service copies each file first and deletes the original once the copy is complete.</small> : null}</Modal>
 }
 
 function DeleteDialog({ nodes, videos, close, go }: { videos: Video[]; nodes: Node[]; close: () => void; go: () => Promise<unknown> }) {
   // Counted from everything, as the tree may be showing only some of what is in a folder
   const ids = new Set(videos.filter(v => nodes.some(n => n.video ? n.video.id === v.id : (v.folder_id ?? 0) === n.root.id && (v.collection === n.path || v.collection.startsWith(n.path + '/')))).map(v => v.id)), gone = nodes.filter(n => n.root.id === 0), kept = nodes.filter(n => n.root.id !== 0)
   return <Confirm title={`Delete ${nodes.length === 1 ? nodes[0].name : plural(nodes.length, 'item')}?`} button="Delete" close={close} go={go}>
-    <p>{plural(ids.size, 'video')}{nodes.some(n => n.kind !== 'video') && ', and everything else in these folders'}. Clips from them in your bins go too.</p>
-    {kept.length > 0 && <p>{gone.length ? 'Files in linked folders go' : 'The files go'} to the trash and can be restored for 30 days.</p>}{gone.length > 0 && <p><b>{kept.length ? 'Your uploads are' : 'This is'} deleted for good.</b></p>}</Confirm>
+    <p>{plural(ids.size, 'video')}{nodes.some(n => n.kind !== 'video') && ', including all other contents of these folders'}. Associated clips in your bins are also deleted.</p>
+    {kept.length > 0 && <p>{gone.length ? 'Files in linked folders are moved' : 'The files are moved'} to the trash and can be restored for 30 days.</p>}{gone.length > 0 && <p><b>{kept.length ? 'Your uploads are' : 'This is'} permanently deleted.</b></p>}</Confirm>
 }
 
 function WhereDialog({ node, close, done }: { node: Node; close: () => void; done: () => Promise<unknown> }) {
   const [path, setPath] = useState(node.root.path)
-  return <Modal title={`Where is ${node.name} now?`} close={close}><Form button="Use this location" send={async () => { const r = await api<{ found: number; videos: number }>('PATCH', `/folders/${node.root.id}`, { path }); toast(`Found ${r.found} of ${plural(r.videos, 'video')} there`); await done(); close() }}>
-    <p>For when you have moved the whole folder yourself, or its drive has another letter. Search data and bins are kept. No files are moved.</p><Text label="Folder" required autoFocus value={path} set={setPath} hint="D:\Videos and /mnt/d/Videos both work in WSL" /></Form></Modal>
+  return <Modal title={`New location of ${node.name}`} close={close}><Form button="Apply location" send={async () => { const r = await api<{ found: number; videos: number }>('PATCH', `/folders/${node.root.id}`, { path }); toast(`Found ${r.found} of ${plural(r.videos, 'video')} there`); await done(); close() }}>
+    <p>Use this after moving the folder manually or when its drive letter has changed. Index data and bins are preserved. No files are moved.</p><Text label="Folder" required autoFocus value={path} set={setPath} hint="In WSL, both D:\Videos and /mnt/d/Videos are accepted" /></Form></Modal>
 }

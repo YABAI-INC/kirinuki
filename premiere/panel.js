@@ -4,7 +4,7 @@
   var VERSION = '3.0.0'
   var fs = require('fs'), os = require('os'), path = require('path'), web = { 'http:': require('http'), 'https:': require('https') }
   var root = decodeURIComponent(window.__adobe_cep__.getSystemPath('extension')).replace(/^file:\/\//, '').replace(/^\/([A-Za-z]:)/, '$1')
-  var CHANGES = { place: 1, mark: 1 }, SAY = { status: 'Read the project', timeline: 'Read the timeline', frame: 'Looked at the playhead', place: 'Placed clips', mark: 'Added markers' }
+  var CHANGES = { place: 1, mark: 1 }, SAY = { status: 'Read the project', timeline: 'Read the timeline', frame: 'Captured the frame at the playhead', place: 'Placed clips', mark: 'Added markers' }
   var $ = function (id) { return document.getElementById(id) }
   var config = {}
   try { config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')) } catch (e) { /* installed by hand */ }
@@ -36,8 +36,8 @@
   function send(method, where, body, done, file) {
     var at, data = body ? Buffer.from(JSON.stringify(body)) : null, over = false
     function end(e, status, value) { if (!over) { over = true; done(e, status, value) } }
-    try { at = new URL(url + '/api' + where) } catch (e) { return end(new Error('That is not a web address')) }
-    if (!web[at.protocol]) return end(new Error('The address has to start with http:// or https://'))
+    try { at = new URL(url + '/api' + where) } catch (e) { return end(new Error('Invalid server address')) }
+    if (!web[at.protocol]) return end(new Error('The address must start with http:// or https://'))
     var head = { 'x-kirinuki': '1', host: at.host }
     if (key) head.authorization = 'Bearer ' + key
     if (data) { head['content-type'] = 'application/json'; head['content-length'] = data.length }
@@ -56,14 +56,14 @@
         end(null, res.statusCode, v)
       })
     })
-    r.on('error', end); r.setTimeout(file || /place|edit-files/.test(where) ? 600000 : 40000, function () { r.destroy(new Error('Kirinuki did not answer')) })
+    r.on('error', end); r.setTimeout(file || /place|edit-files/.test(where) ? 600000 : 40000, function () { r.destroy(new Error('Kirinuki did not respond')) })
     if (data) r.write(data)
     r.end()
   }
   // Old versions of Node do not know the certificate authority most small servers use today, so it comes with the panel.
   var tls = null
   function trust() { try { tls = fs.readFileSync(path.join(root, 'roots.pem'), 'utf8').split(/(?=-----BEGIN)/) } catch (e) { tls = [] } }
-  function why(e, status, v) { return e ? 'Kirinuki cannot be reached (' + e.message + ')' : v && typeof v.detail === 'string' ? v.detail : 'Request failed (' + status + ')' }
+  function why(e, status, v) { return e ? 'Cannot connect to Kirinuki (' + e.message + ')' : v && typeof v.detail === 'string' ? v.detail : 'Request failed (' + status + ')' }
 
   // ---- Premiere
   function ascii(s) { return s.replace(/[\u007f-\uffff]/g, function (c) { return '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4) }) }
@@ -87,8 +87,8 @@
       if (f.path && fs.existsSync(f.path)) return next()
       if (!f.url || !/\.(mp4|mov)$/i.test(here)) return done('A clip has no file that can be fetched')
       if (fs.existsSync(here)) { f.path = here; return next() }
-      try { folders(folder) } catch (e) { return done('The folder ' + folder + ' could not be made: ' + e.message) }
-      say('Fetching clip ' + (i + 1) + ' of ' + files.length)
+      try { folders(folder) } catch (e) { return done('The folder ' + folder + ' could not be created: ' + e.message) }
+      say('Downloading clip ' + (i + 1) + ' of ' + files.length)
       call('GET', f.url, null, function (e, status, v) {
         if (e || status !== 200) { fs.unlink(here + '.part', function () {}); return done(why(e, status, v)) }
         fs.renameSync(here + '.part', here); f.path = here; next()
@@ -127,7 +127,7 @@
     call('GET', '/premiere/next?version=' + VERSION + '&wait=' + wait, null, function (e, status, c) {
       if (mine !== turn) return
       if (status === 401 && config.key && key !== config.key) { key = config.key; localStorage.removeItem('key'); return listen(mine) }  // newly installed
-      if (status === 401 || status === 403) { key = ''; localStorage.removeItem('key'); return join('This copy of Premiere is no longer linked. Connect it again.') }
+      if (status === 401 || status === 403) { key = ''; localStorage.removeItem('key'); return join('This installation of Premiere Pro is no longer connected. Reconnect it.') }
       if (e || status >= 400) {
         show(false, 'Kirinuki is not running'); wait = 0
         return setTimeout(function () { listen(mine) }, 3000)
@@ -143,11 +143,11 @@
 
   // ---- linking
   function join(text) {
-    turn++; show(false, 'Not linked'); $('main').hidden = true; $('join').hidden = false; $('code').hidden = true; $('connect').disabled = false
-    $('url').value = url; $('joinText').textContent = text || 'Link this copy of Premiere to your Kirinuki account.'
+    turn++; show(false, 'Not connected'); $('main').hidden = true; $('join').hidden = false; $('code').hidden = true; $('connect').disabled = false
+    $('url').value = url; $('joinText').textContent = text || 'Connect this installation of Premiere Pro to your Kirinuki account.'
   }
   function start() {
-    turn++; wait = 0; $('join').hidden = true; $('main').hidden = false; $('who').textContent = 'Linked to ' + url
+    turn++; wait = 0; $('join').hidden = true; $('main').hidden = false; $('who').textContent = 'Connected to ' + url
     listen(turn); bins()
   }
   $('connect').onclick = function () {
@@ -157,14 +157,14 @@
       if (e || status !== 200) return join(why(e, status, v))
       var mine = turn, ends = Date.now() + v.minutes * 60000
       $('code').textContent = v.code; $('code').hidden = false
-      $('joinText').textContent = 'Your browser opens Kirinuki. Check that it shows this code, then confirm. If it does not open, go to ' + v.url
+      $('joinText').textContent = 'Kirinuki opens in your browser. Verify that it shows this code, then confirm. If it does not open, go to ' + v.url
       try { window.cep.util.openURLInDefaultBrowser(v.url) } catch (x) { /* the address is on screen */ }
       ;(function ask() {
         if (mine !== turn) return
-        if (Date.now() > ends) return join('That code has expired.')
+        if (Date.now() > ends) return join('The code has expired.')
         call('POST', '/link/poll', { secret: v.secret }, function (e2, s2, r) {
           if (mine !== turn) return
-          if (s2 === 400) return join('That code has expired.')
+          if (s2 === 400) return join('The code has expired.')
           if (!e2 && s2 === 200 && r.ready) {
             key = r.key; localStorage.setItem('key', key); localStorage.setItem('url', url)
             return start()
@@ -174,7 +174,7 @@
       })()
     })
   }
-  $('leave').onclick = function () { key = ''; localStorage.removeItem('key'); config.key = ''; join('Disconnected. The key can also be cancelled in Kirinuki, under Settings, Apps.') }
+  $('leave').onclick = function () { key = ''; localStorage.removeItem('key'); config.key = ''; join('Disconnected. The key can also be revoked in Kirinuki, under Settings, Apps.') }
 
   // ---- searching and placing by hand
   var urls = []  // pictures on screen
@@ -227,7 +227,7 @@
       if (mine !== latest) return
       clear()
       if (e || status !== 200) return say(why(e, status, hits), true)
-      say(hits.length ? hits.length + ' clips' : 'Nothing matched')
+      say(hits.length ? hits.length + ' clips' : 'No results')
       hits.forEach(function (h) { card(h, h.time) })
     })
   }
@@ -242,7 +242,7 @@
   }
   function openBin() {
     var mine = ++latest; clear()
-    if (!$('bin').value) return say('No bins yet. Make one on the Kirinuki web page.')
+    if (!$('bin').value) return say('No bins yet. Create one in the Kirinuki web interface.')
     call('GET', '/bins/' + $('bin').value, null, function (e, status, b) {
       if (mine !== latest) return
       if (e || status !== 200) return say(why(e, status, b), true)

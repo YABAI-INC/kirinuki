@@ -42,7 +42,7 @@ def _at(uid):
 def _mine(uid, u):
     r = one("SELECT * FROM uploads WHERE id=? AND user_id=?", uid, u["id"])
     if not r:
-        raise HTTPException(404, "This upload is no longer there. Start it again.")
+        raise HTTPException(404, "This upload no longer exists. Start it again.")
     return dict(r)
 
 
@@ -73,9 +73,10 @@ def _room(u, need):
     used, limit = library.usage(u)
     coming = one("SELECT coalesce(sum(size),0) n FROM uploads WHERE user_id=?", u["id"])["n"]
     if limit is not None and used + coming + need > limit:
-        raise HTTPException(413, f"This does not fit in your {limit / 1e9:.0f} GB of storage. Remove videos, or get more space under Settings.")
+        raise HTTPException(413, f"This exceeds your quota of {limit / 1e9:.0f} GB. Remove videos, or ask an administrator for a larger quota.")
     left = sum(r["size"] - _at(r["id"]) for r in rows("SELECT id,size FROM uploads"))
-    if shutil.disk_usage(config.DATA).free < left + need + 2e9:
+    free = shutil.disk_usage(config.DATA).free if library.in_bucket() or not library.uploads_ready() else min(shutil.disk_usage(p).free for p in (config.DATA, library.disk_root()) if p.exists())
+    if free < left + need + 2e9:
         raise HTTPException(507, "Not enough disk space on the server")
 
 
@@ -97,7 +98,7 @@ def begin(name: str = Body(), size: int = Body(gt=0, lt=1 << 50), collection: st
     except (ValueError, TypeError):
         raise HTTPException(400, "The upload's options could not be read")
     if not folder:
-        o = library.for_uploads(o)
+        o = library.for_uploads(o, opts, u)
     base = files.Root(folder, u).writable()
     rel = base.rel(base.at(collection)) if folder else files.clean_rel(collection)
     if not folder and mark.startswith("s:") and (v := one("SELECT id,name,collection FROM videos WHERE user_id=? AND mark=? AND folder_id IS NULL AND missing=0", u["id"], mark)):
@@ -136,7 +137,7 @@ async def piece(uid: str, request: Request, at: int, u=User):
         nonlocal got
         async with lock:
             if _turn.get(uid) is not run_:
-                raise HTTPException(409, "Another window is sending this file now")
+                raise HTTPException(409, "This file is already being uploaded from another window")
             try:
                 await run_in_threadpool(add, bytes(held))
             except OSError as e:
@@ -146,12 +147,12 @@ async def piece(uid: str, request: Request, at: int, u=User):
 
     async with lock:
         if _at(uid) != at:
-            raise HTTPException(409, "Carry on from where the server is")
+            raise HTTPException(409, "Upload offset mismatch")
     try:
         async for chunk in request.stream():
             held += chunk
             if got + len(held) > r["size"] or got + len(held) - at > PIECE:
-                raise HTTPException(400, "More arrived than was announced")
+                raise HTTPException(400, "More data was received than announced")
             if len(held) >= 1 << 20:
                 await put()
     except ClientDisconnect:
@@ -167,11 +168,11 @@ def finish(uid: str, u=User):
     """Check the whole file and give it its place. Can be asked again if, say, a network folder was away."""
     r = _mine(uid, u)
     if not run("UPDATE uploads SET seen=-1 WHERE id=? AND seen>=0", uid).rowcount:
-        raise HTTPException(409, "This upload is being finished already")
+        raise HTTPException(409, "This upload is already being finalized")
     done, p = False, part(uid)
     try:
         if _at(uid) != r["size"]:
-            raise HTTPException(409, "Not everything has arrived yet")
+            raise HTTPException(409, "The upload is not complete")
         base = files.Root(r["folder_id"] or 0, u).writable()
         mark = fingerprint(p)
         if r["mark"].startswith("s:") and r["mark"] != mark:

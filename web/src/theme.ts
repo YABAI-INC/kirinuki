@@ -1,8 +1,8 @@
 /* Appearance, kept in this browser. Colours somebody picks are shifted until text on and in them can be read. */
 export type Look = { mode: '' | 'dark' | 'light'; accent: string; tone: string; text: number }
 export const LOOK: Look = { mode: '', accent: '#cf3f29', tone: 'cool', text: 14 }
-export const ACCENTS: [string, string][] = [['#cf3f29', 'Cut red'], ['#b26a00', 'Amber'], ['#2f7d4f', 'Green'], ['#0f7c86', 'Teal'], ['#2f6fd0', 'Blue'], ['#7a55c7', 'Violet'], ['#c23a7a', 'Pink'], ['#5b6570', 'Grey']]
-export const TONES: [string, string][] = [['cool', 'Cool grey'], ['plain', 'Plain grey'], ['warm', 'Warm grey'], ['black', 'Black, for OLED screens']]
+export const ACCENTS: [string, string][] = [['#cf3f29', 'Red (default)'], ['#b26a00', 'Amber'], ['#2f7d4f', 'Green'], ['#0f7c86', 'Teal'], ['#2f6fd0', 'Blue'], ['#7a55c7', 'Violet'], ['#c23a7a', 'Pink'], ['#5b6570', 'Gray']]
+export const TONES: [string, string][] = [['cool', 'Cool gray'], ['plain', 'Neutral gray'], ['warm', 'Warm gray'], ['black', 'Black (OLED)']]
 /** Hue and strength of the greys */
 const HUE: Record<string, [number, number]> = { plain: [0, 0], warm: [38, 1] }
 

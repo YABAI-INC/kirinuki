@@ -21,7 +21,7 @@ export function Player({ h, from, to, video, editor, close, prev, next, ahead, k
   const saveUrl = exportUrl(h.video_id, a, b, x, audio)
   useEffect(() => { if (state !== 'ok') return; const t = setTimeout(() => { prepare(saveUrl); ahead?.() }, 500); return () => clearTimeout(t) }, [state, saveUrl])
   const save = async (f: () => Promise<unknown>, done: string) => {
-    setSaving('Working')
+    setSaving('Processing')
     try { await f(); setSaving(done) } catch (e) { setSaving(errorText(e)) }
   }
   const setIn = (n: number) => setA(Math.max(lo, Math.min(n, b - 0.2))), setOut = (n: number) => setB(Math.min(hi, Math.max(n, a + 0.2)))
@@ -33,18 +33,18 @@ export function Player({ h, from, to, video, editor, close, prev, next, ahead, k
   }
   const pick: Pick = { video_id: h.video_id, start: a, end: b, time: h.time, label: tidy(h.name) }
   return <Modal wide title={tidy(h.name)} close={close}><div className="player" onKeyDown={keys}>
-    <div className="stage">{state === 'wait' && <p>Preparing clip</p>}{state === 'bad' && <p className="error">This clip could not be played.</p>}
+    <div className="stage">{state === 'wait' && <p>Preparing clip</p>}{state === 'bad' && <p className="error">This clip cannot be played.</p>}
       <video ref={media} src={clipUrl(h.video_id, range[0], range[1], { audio })} poster={thumb(h.video_id, h.time)} controls autoPlay loop={loop} onCanPlay={() => setState('ok')} onError={() => setState('bad')} /></div>
     <div className="trim">
-      <Range label="Start" value={a} set={setIn} min={lo} max={hi} step={0.1} show={n => clock(n, true)} /><Range label="End" value={b} set={setOut} min={lo} max={hi} step={0.1} show={n => clock(n, true)} />
-      <div className="row"><span>{(b - a).toFixed(1)} s selected</span><small className="keys"><kbd>I</kbd> start here <kbd>O</kbd> end here <kbd>K</kbd> play <kbd>J</kbd><kbd>L</kbd> previous, next</small><span><button onClick={prev} disabled={!prev}>Previous</button> <button onClick={next} disabled={!next}>Next</button></span></div></div>
+      <Range label="In" value={a} set={setIn} min={lo} max={hi} step={0.1} show={n => clock(n, true)} /><Range label="Out" value={b} set={setOut} min={lo} max={hi} step={0.1} show={n => clock(n, true)} />
+      <div className="row"><span>{(b - a).toFixed(1)} s selected</span><small className="keys"><kbd>I</kbd> set in point <kbd>O</kbd> set out point <kbd>K</kbd> play <kbd>J</kbd><kbd>L</kbd> previous, next</small><span><button onClick={prev} disabled={!prev}>Previous</button> <button onClick={next} disabled={!next}>Next</button></span></div></div>
     {lines.length > 0 && <ul className="lines">{lines.map((l, i) => <li key={i}><button className="link" onClick={() => { if (media.current) media.current.currentTime = Math.max(0, l.start - range[0]) }}>{clock(l.start)}</button>{l.text}</li>)}</ul>}
     <div className="export"><ExportOptions x={x} set={setX} mute={video && !video.audio.length} />
       {(video?.audio.length ?? 0) > 1 && <Select label="Audio" value={String(audio)} set={s => setAudio(+s)} options={video!.audio.map(t => [String(t.index), [t.title, t.lang].filter(Boolean).join(', ')])} />}
       <Toggle on={loop} set={setLoop}>Loop</Toggle></div>
     <div className="actions"><span role="status">{saving}</span>{keep ? <button onClick={() => save(() => keep(a, b), 'Trim saved')}>Save trim</button> : <button onClick={() => setBin(true)}>Add to bin</button>}
-      <button title="Find shots that look like the picture on screen now" onClick={() => { ask({ text: '', like: { video_id: h.video_id, name: h.name, time: range[0] + (media.current?.currentTime ?? 0) } }); close() }}>Similar to this frame</button>
-      <SendButton picks={[pick]} editor={editor} /><button className="primary" onClick={() => save(() => saveClip(saveUrl), 'Saved to your downloads')} disabled={saving === 'Working'}>Download</button></div>
+      <button title="Find shots visually similar to the current frame" onClick={() => { ask({ text: '', like: { video_id: h.video_id, name: h.name, time: range[0] + (media.current?.currentTime ?? 0) } }); close() }}>Similar to this frame</button>
+      <SendButton picks={[pick]} editor={editor} /><button className="primary" onClick={() => save(() => saveClip(saveUrl), 'Saved to your downloads folder')} disabled={saving === 'Processing'}>Download</button></div>
     {bin && <AddToBin picks={[pick]} close={() => setBin(false)} />}
   </div></Modal>
 }

@@ -5,6 +5,7 @@ import subprocess
 import threading
 
 import httpx
+import numpy as np
 import pytest
 from conftest import put_video
 from fastapi.testclient import TestClient
@@ -194,6 +195,37 @@ def test_efficient_formats_are_left_alone_unless_asked(two):
         assert not n()
     una.post("/api/reindex", json=dict(videos=[vid], kinds=["compress"], opts=dict(compress_modern=True)))
     assert n() == 1
+
+
+def test_a_neighbouring_picture_at_a_cut_is_no_reason_to_keep_the_original(monkeypatch):
+    info = dict(duration=100, fps=25, size=100, audio=[], subs=[])
+    new = dict(info, size=50)
+    cut = np.linspace(0.03, 0.97, 24)[5] * 100
+    picture = np.eye(2)
+
+    def check(copy):
+        monkeypatch.setattr(worker, "_embed_at", lambda path, ts, info: np.array([picture[copy(t) if path == "copy" else int(t >= cut)] for t in ts]))
+        return worker._why_keep("original", "copy", info, new)
+
+    assert check(lambda t: int(t >= cut + 0.02)) is None  # the copy is one picture late
+    assert "similarity 0.00" in check(lambda t: int(t >= cut + 0.06))  # further off than that
+    assert "similarity 0.00" in check(lambda t: int(t >= cut and abs(t - cut) > 1))  # that moment is damaged
+
+
+def test_no_picture_is_dropped_when_the_file_gives_its_rate_wrongly(tmp_path):
+    src, made = tmp_path / "rounded.mkv", tmp_path / "made.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24000/1001:d=20", "-c:v", "libx264", "-preset", "ultrafast",
+                    str(tmp_path / "exact.mkv")], check=True)
+    # Matroska keeps the rate as a duration per picture: write 42 ms there, as the affected files have
+    data = (tmp_path / "exact.mkv").read_bytes()
+    at = data.index(b"\x23\xe3\x83\x84") + 4
+    src.write_bytes(data[:at] + (42_000_000).to_bytes(4, "big") + data[at + 4:])
+    info = media.probe(src)
+    assert round(info["fps"], 2) == 23.81
+    worker._encode(src, made, info, 26, lambda f: None, lambda: False)
+    count = lambda p: subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts", "-of", "csv=p=0", str(p)],  # noqa: E731
+                                     capture_output=True, text=True, check=True).stdout.count("\n")
+    assert count(src) == count(made) == 480
 
 
 def test_lossless_sound_becomes_opus(tmp_path):

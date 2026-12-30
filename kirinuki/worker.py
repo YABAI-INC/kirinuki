@@ -48,7 +48,8 @@ def _encode(src, tmp, info, quality, progress, cancelled, fast=True):
     tmp.touch()  # a Windows ffmpeg needs an existing file to translate its path
     cmd = [hw.exe(name), "-v", "error", "-nostdin", "-y", *pre, *media.SAFE, "-i", hw.path_for(name, src), "-map", "0:v:0",
            "-map", "0:a?", "-map", "0:s?", "-map", "0:t?", "-c", "copy", *_sound(src), "-vf", vf, *enc,
-           "-progress", "pipe:1", hw.path_for(name, tmp)]
+           # Every picture at its own time. Else those of a file that gives its rate wrongly (23.81 for 23.976) are fitted to it, and some dropped
+           "-fps_mode", "passthrough", "-enc_time_base", "-1", "-progress", "pipe:1", hw.path_for(name, tmp)]
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           **system.tied(gently=False), env=hw.vaapi_env() if name == "vaapi" else None) as p:
         for line in p.stdout:
@@ -71,7 +72,13 @@ def _why_keep(src, tmp, info, new):
     if new["size"] > info["size"] * 0.85:
         return "Already efficiently encoded; original kept"
     ts = np.linspace(0.03, 0.97, 24) * info["duration"]
-    sim = (_embed_at(src, ts, info) * _embed_at(tmp, ts, info)).sum(1)
+    was = _embed_at(src, ts, info)
+    sim = (was * _embed_at(tmp, ts, info)).sum(1)
+    # A time rounded differently gives the neighbouring picture of the copy. At a cut that is another shot, so low ones are looked at
+    # again up to one picture either side; the half steps are for a flash of a single picture, which whole ones can jump over
+    step = 1 / (info.get("fps") or 24)
+    for i in np.flatnonzero(sim < 0.90):
+        sim[i] = max(sim[i], (_embed_at(tmp, np.maximum(0, ts[i] + step * np.array([-1, -.5, .5, 1])), info) @ was[i]).max())
     if np.median(sim) < 0.97 or sim.min() < 0.90:
         return f"Compression would alter search results (similarity {sim.min():.2f}); original kept"
 

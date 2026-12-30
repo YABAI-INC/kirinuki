@@ -164,6 +164,12 @@ CREATE TABLE paces(kind TEXT NOT NULL, how TEXT NOT NULL, worker INTEGER NOT NUL
 INSERT INTO paces SELECT kind, CASE kind WHEN 'speech' THEN json_extract(opts,'$.speech_model')||' '||json_extract(opts,'$.speech_task') ELSE '' END, 0, sum(seconds),
   sum(max(duration,1)*CASE kind WHEN 'compress' THEN width*height/1e6 ELSE 1 END) FROM jobs JOIN videos v ON v.id=video_id
   WHERE status='done' AND seconds>0 AND codec<>'photo' AND duration>0 AND width>0 AND (kind<>'speech' OR json_extract(opts,'$.speech_model')||json_extract(opts,'$.speech_task') IS NOT NULL) GROUP BY 1,2;
+""", """
+DELETE FROM paces WHERE kind='visual' AND how='';
+INSERT INTO paces SELECT kind, CASE codec WHEN 'av1' THEN 'av1' ELSE '' END, 0, sum(seconds), sum(max(duration,1)) FROM jobs JOIN videos v ON v.id=video_id
+  WHERE status='done' AND kind='visual' AND seconds>0 AND codec<>'photo' AND duration>0 GROUP BY 2;
+""", """
+UPDATE paces SET how='best' WHERE kind='compress' AND how='';
 """]
 _local, _once, _ready = threading.local(), threading.Lock(), False
 

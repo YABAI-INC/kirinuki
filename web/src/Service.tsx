@@ -39,12 +39,16 @@ export function StorageSection() {
 }
 
 type Machine = { id: number; name: string; created: number; seen: number | null; detail: string; online: boolean; busy: number }
-export function Machines({ here, load }: { here: boolean; load: () => void }) {
+const LANES: [string, string][] = [['1', 'One at a time'], ['2', 'Two: GPU tasks alongside faces and on-screen text'], ['3', 'Three: also video compression in parallel']]
+export function Machines({ here, lanes, load }: { here: boolean; lanes: number; load: () => void }) {
+  const [cpu, setCpu] = useState(false)
+  useEffect(() => { api<{ ai_kind: string }>('GET', '/hardware').then(h => setCpu(h.ai_kind === 'cpu'), () => {}) }, [])
   const [all, setAll] = useState<Machine[]>([]), [name, setName] = useState(''), [made, setMade] = useState<{ key: string; server: string } | null>(null), [drop, setDrop] = useState<Machine | null>(null)
   const get = async () => setAll(await api<Machine[]>('GET', '/workers'))
   useEffect(() => { attempt(get); const t = setInterval(() => { if (!document.hidden) get().catch(() => {}) }, 5000); return () => clearInterval(t) }, [])
   return <Section title="Worker machines" about="Indexing, transcription and compression can be offloaded to other machines with a GPU. Workers download each video from this server and return the results.">
     <Toggle on={here} set={work_here => attempt(async () => { await api('POST', '/admin/settings', { values: { work_here } }); load() }, 'Saved')} hint="Turn off if this server has no GPU and other workers are connected">Process tasks on this server</Toggle>
+    <Select label="Simultaneous tasks per machine" value={String(lanes)} set={n => attempt(async () => { await api('POST', '/admin/settings', { values: { lanes: +n } }); load() }, 'Saved')} options={LANES} hint={(cpu ? 'This server has no supported GPU and always processes one at a time. The setting applies to workers that have one. ' : '') + 'Requires a GPU. Uses the GPU for visuals and speech, the CPU for faces and on-screen text, and the video encoder for compression at the same time. The computer is less responsive while tasks run, and individual tasks take longer. Another task starts only while at least 3 GB of memory is free. Takes effect with the next task.'} />
     {all.length > 0 && <ul className="table">{all.map(m => <li key={m.id}><div><span className="name">{m.name}</span><small>{m.online ? m.busy ? `Working on ${plural(m.busy, 'task')}` : 'Connected' : m.seen ? `Last contact ${ago(m.seen)}` : 'Never connected'}{m.detail && `. ${m.detail}`}</small></div><button onClick={() => setDrop(m)}>Remove</button></li>)}</ul>}
     <Form className="inline" button="Add worker" send={async () => { setMade(await api('POST', '/workers', { name })); setName(''); await get() }}><Text label="Name" required maxLength={60} placeholder="For example GPU server 1" value={name} set={setName} /></Form>
     {!here && !all.some(m => m.online) && <p className="error">No active workers. Queued tasks are not being processed.</p>}

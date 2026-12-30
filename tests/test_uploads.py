@@ -165,7 +165,14 @@ def test_compression_is_the_default_and_only_some_can_refuse_it(two):
         assert not job(put_video(una, data + b"3", "f.mkv", opts=refuse).json()["id"])
         assert una.post("/api/jobs/cancel", json=dict(ids=[k["id"]])).status_code == 200 and job(k["video_id"])["status"] == "cancelled"
         assert una.post("/api/reindex", json=dict(videos=[k["video_id"]], kinds=["compress"])).status_code == 200 and job(k["video_id"])["status"] == "queued"
+        slow = dict(compress_quality=40, compress_speed="best", compress_modern=True)
+        o = json.loads(job(put_video(una, data + b"4", "g.mkv", opts=slow).json()["id"])["opts"])
+        assert (o["compress_quality"], o["compress_speed"], o["compress_modern"]) == (26, "fast", True)  # the encoder is not theirs to choose
+        settings.put("user_encoder", True)
         settings.put("user_compress", False)
+        o = json.loads(job(put_video(una, data + b"5", "h.mkv", opts=slow | dict(compress=False)).json()["id"])["opts"])
+        assert (o["compress_quality"], o["compress_speed"], o["compress_modern"]) == (40, "best", False)  # and now only that is
+        settings.put("user_encoder", False)
         assert una.post("/api/jobs/cancel", json=dict(ids=[j["id"]])).status_code == 403
         una.post("/api/jobs/cancel", json=dict(ids=[]))
         left = {x["kind"]: x["status"] for x in rows("SELECT kind,status FROM jobs WHERE video_id=?", vid)}
@@ -177,12 +184,26 @@ def test_compression_is_the_default_and_only_some_can_refuse_it(two):
     assert ugo.get("/api/me").json()["told"] is True
 
 
+def test_efficient_formats_are_left_alone_unless_asked(two):
+    una = two[2]
+    vid = put_video(una, two[3] + b"6", "i.mkv", opts=dict(compress=False)).json()["id"]
+    n = lambda: len(rows("SELECT 1 FROM jobs WHERE video_id=? AND kind='compress'", vid))  # noqa: E731
+    for codec in ("hevc", "av1"):
+        run("UPDATE videos SET info=json_set(info,'$.codec',?) WHERE id=?", codec, vid)
+        una.post("/api/reindex", json=dict(videos=[vid], kinds=["compress"]))
+        assert not n()
+    una.post("/api/reindex", json=dict(videos=[vid], kinds=["compress"], opts=dict(compress_modern=True)))
+    assert n() == 1
+
+
 def test_lossless_sound_becomes_opus(tmp_path):
     src = tmp_path / "loud.mkv"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=4", "-f", "lavfi", "-i", "anoisesrc=d=4:r=48000", "-map", "0", "-map", "1", "-map", "1", "-map", "1",
                     "-c:v", "libx264", "-qp", "0", "-c:a:0", "flac", "-ac:a:0", "6", "-c:a:1", "aac", "-c:a:2", "pcm_s16le", "-ac:a:2", "2", str(src)], check=True)
     info = media.probe(src)
-    tmp, said = worker.compress(src, info, 26, lambda f: None, lambda: False)
+    seen = []
+    tmp, said = worker.compress(src, info, 26, seen.append, lambda: False)
+    assert seen and 0 < seen[-1] <= .95
     assert tmp, said
     assert [(a["codec"], a["channels"]) for a in media.describe(tmp)["audio"]] == [("opus", 6), ("aac", 1), ("opus", 2)]
     v = dict(id=0, path=str(src), size=info["size"])

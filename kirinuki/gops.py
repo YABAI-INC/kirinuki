@@ -368,10 +368,15 @@ def likely(path, subs=None, cores=None):
 
 # ---- a few larger pictures of each shot, for finding faces
 def pictures(path, spans, wide=640, cores=None):
-    """Yield (seconds, RGB picture up to `wide` pixels wide and high) for keyframes and for shots that begin between them."""
+    """Yield (seconds, RGB picture up to `wide` pixels wide and high) for keyframes and for shots that begin between them.
+    With several widths, a tuple of pictures."""
     if photos.is_photo(path):
-        yield photos.SECONDS / 2, np.asarray(photos.upright(path, wide))
+        yield photos.SECONDS / 2, tuple(np.asarray(photos.upright(path, w)) for w in wide) if isinstance(wide, tuple) else np.asarray(photos.upright(path, wide))
         return
+
+    def shrunk(f, w):
+        k = w / max(f.width, f.height)
+        return f.reformat(round(f.width * k / 2) * 2, round(f.height * k / 2) * 2, "rgb24", interpolation="AREA").to_ndarray()
     source, stop, local = Source(path), threading.Event(), threading.local()
     starts, last = spans[:, 0], [-9.0]
 
@@ -405,8 +410,7 @@ def pictures(path, spans, wide=640, cores=None):
             for f in _rest(c) if i is None else _feed(c, g[i]):
                 t = at.pop(f.pts, None)
                 if t is not None:
-                    k = wide / max(f.width, f.height)
-                    out.append((t, f.reformat(round(f.width * k / 2) * 2, round(f.height * k / 2) * 2, "rgb24", interpolation="AREA").to_ndarray()))
+                    out.append((t, tuple(shrunk(f, w) for w in wide) if isinstance(wide, tuple) else shrunk(f, wide)))
             if not at:
                 break
         c.flush_buffers()

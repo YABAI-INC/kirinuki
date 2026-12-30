@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { ago, api, bytes, errorText, IndexOpts, Me, plural, when } from './api'
 import { Icon } from './icons'
-import { Compress, IndexOptions } from './IndexOptions'
+import { Compress, IndexOptions, packing } from './IndexOptions'
 import { Place, Root, Sync } from './tree'
 import { attempt, Confirm, Copy, Form, Modal, Select, Text, toast, Toggle, useStored } from './ui'
 
@@ -107,13 +107,13 @@ export function Browser({ connection, path, set, stop, fresh }: { connection?: n
     <ul className="table pick folders">{(d?.up ?? null) !== null && <li><button type="button" onClick={() => set(d!.up!)}><span className="name">Up one level</span></button></li>}{!err && d?.dirs.map(n => <li key={n}><button type="button" onClick={() => into(n)}><span className="name"><Icon name="folder" /> {n}</span></button></li>)}{!err && d && !d.dirs.length && <li><span className="name">No subfolders</span></li>}</ul></div>
 }
 
-type Small = { pick: { compress: boolean; compress_quality: number }; sure: boolean }
+type Small = { pick: ReturnType<typeof packing>; sure: boolean }
 /** Compression of files that stay where they are, on unless it is turned off. It replaces the user's own originals, so it is never hidden and has to be confirmed. */
 export function useLinked(me: Me) {
-  const [pick, setPick] = useStored('link-compress', { compress: true, compress_quality: me.compress_quality }), [sure, setSure] = useState(false)
+  const [pick, setPick] = useStored('link-compress', { ...packing(me.defaults), compress: true }), [sure, setSure] = useState(false)
   return [{ pick, sure }, (v: Small) => { setPick(v.pick); setSure(v.sure) }] as const
 }
-export const LinkedCompress = ({ me, v, set }: { me: Me; v: Small; set: (v: Small) => void }) => <div className="stack"><Compress o={{ ...me.defaults, ...v.pick }} set={o => set({ ...v, pick: { compress: o.compress, compress_quality: o.compress_quality } })} />
+export const LinkedCompress = ({ me, v, set }: { me: Me; v: Small; set: (v: Small) => void }) => <div className="stack"><Compress o={{ ...me.defaults, ...v.pick }} set={o => set({ ...v, pick: packing(o) })} may={{ compress: true, encode: true }} />
   {v.pick.compress && <label className="agree"><input type="checkbox" required checked={v.sure} onChange={e => set({ ...v, sure: e.target.checked })} /><span>I understand that the compressed versions replace the original files in this folder</span></label>}</div>
 
 export function AddFolder({ me, connection, close, done }: { me: Me; connection?: number; close: () => void; done: () => Promise<unknown> }) {

@@ -55,7 +55,7 @@ def test_everything_can_be_done_elsewhere(world, sample, tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-i", str(sample), "-map", "0", "-c", "copy", "-c:v", "libx264", "-qp", "1", "-vf", "noise=alls=8", str(big)], check=True)
     boss, mia, port = world
     r = boss.post("/api/workers", json=dict(name="Box")).json()
-    vid = put_video(mia, big.read_bytes(), "film.mkv", "Show").json()["id"]
+    vid = put_video(mia, big.read_bytes(), "film.mkv", "Show", opts=dict(people="auto", screen=True)).json()["id"]
     time.sleep(1.5)
     assert {j["status"] for j in rows("SELECT status FROM jobs WHERE video_id=?", vid)} == {"queued"}  # nobody works here
     env = {**os.environ, "KIRINUKI_DATA": str(tmp_path / "there"), "KIRINUKI_SERVER": f"http://127.0.0.1:{port}", "KIRINUKI_KEY": r["key"], "KIRINUKI_IDLE": "3"}
@@ -73,7 +73,7 @@ def test_everything_can_be_done_elsewhere(world, sample, tmp_path):
     finally:
         p.terminate()
         said = p.communicate(timeout=40)[0]
-    assert {k: x["status"] for k, x in j.items() if k != "glance"} == {"visual": "done", "subtitles": "done", "compress": "done"}, (j, said)
+    assert {k: x["status"] for k, x in j.items() if k != "glance"} == {"visual": "done", "subtitles": "done", "people": "done", "screen": "done", "compress": "done"}, (j, said)
     assert " MB to " in j["compress"]["message"] and online["online"] and online["detail"]
     v = one("SELECT * FROM videos WHERE id=?", vid)
     assert v["codec"] == "hevc" and v["size"] < big.stat().st_size * 0.85 and os.path.getsize(v["path"]) == v["size"]
@@ -121,6 +121,35 @@ def test_compression_and_other_work_never_meet(world, sample):
     assert first["video_id"] == vid and jobs.claim(("compress",)) is None
     jobs.finish(first["id"], "done", "", 1)
     assert jobs.claim(("compress",))["video_id"] == vid and jobs.claim(("subtitles",)) is None
+
+
+def test_compression_waits_for_everything_else_of_its_video(world, sample):
+    _, mia, _ = world
+    vid = put_video(mia, sample.read_bytes() + b"\0\0\0", "n.mkv", opts=dict(people="auto", screen=True)).json()["id"]
+    run("UPDATE jobs SET status='done' WHERE video_id<>?", vid)
+    assert jobs.claim(("compress",)) is None and jobs.claim(("people", "screen")) is None and jobs.claim(()) is None
+    jobs.finish(jobs.claim(("visual",))["id"], "done", "", 1)
+    assert jobs.claim(("compress",)) is None
+    a = jobs.claim(("people", "screen", "compress"))
+    assert [m["kind"] for m in a["mates"]] == ["screen"] and jobs.claim(("people", "screen")) is None  # both were taken at once
+    f = jobs.forecast()
+    assert a["id"] in f and a["mates"][0]["id"] in f
+    jobs.finish(a["id"], "done", "", 1)
+    assert jobs.claim(("compress",)) is None
+    jobs.finish(a["mates"][0]["id"], "done", "", 1)
+    assert jobs.claim(("compress",))["video_id"] == vid
+
+
+def test_lanes_follow_the_hardware(monkeypatch):
+    every = {"glance", "visual", "speech", "people", "screen", "compress", "subtitles"}
+    for ai, encoder in (("cpu", "amf"), ("rocm", "amf"), ("rocm", "cpu")):
+        monkeypatch.setattr(jobs.hw, "ai", lambda ai=ai: ("", ai))
+        monkeypatch.setattr(jobs.hw, "encoders", lambda *a, e=encoder, **k: [e])
+        for n in (1, 2, 3):
+            got = jobs.lanes(n)
+            assert set(got) == set(jobs.LANES) and sorted(k for ks in got.values() for k in ks) == sorted(every)
+            heavy = sum(bool(v) for k, v in got.items() if k != "io")
+            assert heavy == (1 if ai == "cpu" else min(n, 2) if encoder == "cpu" else n)
 
 
 def test_unencrypted_servers_are_refused():

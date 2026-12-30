@@ -12,9 +12,10 @@ from .db import db, one, rows, run, tx
 
 DEFAULTS = dict(visual=True, subtitles=True, speech="auto", every=1.0, sensitivity=0.8, dedupe=True,
                 sub_langs=["eng", "en"], speech_model="small", speech_task="both", speech_lang="", audio_track=None,
-                compress=False, compress_quality=26, people="off", screen=False, photos=False)
+                compress=False, compress_modern=False, compress_quality=26, compress_speed="fast", people="off", screen=False, photos=False)
 SOURCES = ("subtitles", "speech", "screen")  # where a line of text comes from
 KINDS = ("glance", "visual", "subtitles", "speech", "people", "screen", "compress")
+MODERN = ("hevc", "av1")  # video that is small already. Compressing it again saves less and costs quality
 PEOPLE = ("auto", "real", "drawn", "both")  # "both" is what older versions stored; it is decided for each shot now, as with "auto"
 
 
@@ -24,6 +25,9 @@ def options(given=None):
     o["every"] = min(10.0, max(0.25, float(o["every"])))
     o["sensitivity"] = min(1.0, max(0.0, float(o["sensitivity"])))
     o["compress_quality"] = min(40, max(16, int(o["compress_quality"])))
+    o["compress_modern"] = bool(o["compress_modern"])
+    if o["compress_speed"] not in ("fast", "best"):
+        o["compress_speed"] = "fast"
     if o["speech"] not in ("off", "auto", "always"):
         o["speech"] = "always" if o["speech"] else "off"
     if o["speech_model"] not in ("tiny", "base", "small", "medium", "large-v3"):
@@ -40,11 +44,23 @@ def may_compress(u):
     return bool(u["admin"]) or settings.get("user_compress")
 
 
+def may_encode(u):
+    """Who can choose the quality and speed of the encoder"""
+    return bool(u["admin"]) or settings.get("user_encoder")
+
+
+def as_allowed(o, given, u):
+    """How videos are compressed: as the server is set, except for what this person can choose and has chosen."""
+    for k, may in (("compress_modern", may_compress), ("compress_quality", may_encode), ("compress_speed", may_encode)):
+        if k not in given or not may(u):
+            o[k] = settings.get(k)
+    return o
+
+
 def for_uploads(o, given, u):
     """Uploads are compressed as the server is set, unless somebody who can choose has asked for something else."""
-    for k, name in (("compress", "compress_uploads"), ("compress_quality", "compress_quality")):
-        o[k] = o[k] if k in given and may_compress(u) else settings.get(name)
-    return {**o, "compress": bool(o["compress"])}
+    o["compress"] = bool(o["compress"] if "compress" in given and may_compress(u) else settings.get("compress_uploads"))
+    return as_allowed(o, given, u)
 
 
 def enqueue(video_id, opts, kinds=KINDS):
@@ -55,7 +71,7 @@ def enqueue(video_id, opts, kinds=KINDS):
     near = not one("SELECT 1 FROM videos v JOIN folders f ON f.id=v.folder_id WHERE v.id=? AND f.connection_id IS NOT NULL", video_id)
     # A graphics card reads a whole video almost as fast as a glance at it, so the quick first pass is for computers without one
     first = opts["visual"] and not still and settings.get("quick_first") and models.reader()[1] == "cpu" and not one("SELECT 1 FROM videos WHERE id=? AND visual_at IS NOT NULL", video_id)
-    want = dict(glance=first, visual=opts["visual"], subtitles=opts["subtitles"] and has_text, compress=opts["compress"] and near and not still, people=opts.get("people", "off") != "off", screen=bool(opts.get("screen")),
+    want = dict(glance=first, visual=opts["visual"], subtitles=opts["subtitles"] and has_text, compress=opts["compress"] and near and not still and (opts.get("compress_modern") or info["codec"] not in MODERN), people=opts.get("people", "off") != "off", screen=bool(opts.get("screen")),
                 speech=bool(info["audio"]) and (opts["speech"] == "always" or opts["speech"] == "auto" and not has_text))
     for k in kinds:
         if want[k] and not one("SELECT 1 FROM jobs WHERE video_id=? AND kind=? AND status IN('queued','running')",

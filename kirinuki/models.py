@@ -27,7 +27,7 @@ TO_YUV = np.linalg.inv(np.array([[1.164384, 0, 1.792741], [1.164384, -0.213249, 
 BYTES = 512  # of one stored picture: 1024 values of 4 bits, for both
 BATCH = 16  # for ONNX Runtime
 CLEAR = {"large": .05}  # and by how much a single shot has to differ from its video to count as the other kind
-_lock = threading.RLock()
+_lock, _seeing = threading.RLock(), threading.Lock()
 
 
 @functools.cache
@@ -188,6 +188,11 @@ def embed_images(yuv, size, info=None):
     """Planar YUV pictures of size x size, squeezed from the proportions in `info`, to unit vectors."""
     x = np.stack(yuv).reshape(-1, 3, size, size)
     net, how = reader()
-    run = _small() if net == "small" else _large_torch() if how == "torch" else large_onnx if how == "onnx" else _large_slow()
-    v = run(x, shape(info or {})).astype(np.float32)
+    with _seeing:  # two lanes of a worker can come here at once
+        v = _see(net, how, x, shape(info or {})).astype(np.float32)
     return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+
+def _see(net, how, x, size):
+    run = _small() if net == "small" else _large_torch() if how == "torch" else large_onnx if how == "onnx" else _large_slow()
+    return run(x, size)

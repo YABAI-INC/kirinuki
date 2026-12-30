@@ -150,8 +150,9 @@ def _same(a, b):
     return a == b or min(len(a), len(b)) >= 4 and difflib.SequenceMatcher(None, a, b, False).ratio() > .8
 
 
-def lines(path, info, spans, progress=lambda f: None, cancelled=lambda: False):
-    """[(start, end, text, "")] of everything readable in a video. `spans`: when its shots start and end."""
+def looker(info, spans):
+    """(what to call with each picture of a video, what to call at the end). The end gives everything readable: [(start, end, text, "")].
+    `spans`: when its shots start and end."""
     out, open_, last = [], [], None
     long = max(1, info["duration"])
 
@@ -159,14 +160,14 @@ def lines(path, info, spans, progress=lambda f: None, cancelled=lambda: False):
         for o in gone:
             out.append((o["from"], max(t, o["from"] + .5), o["text"], ""))
             open_.remove(o)
-    for t, x in gops.pictures(path, spans, wide=WIDE):
-        if cancelled():
-            raise InterruptedError
+
+    def take(t, x):
+        nonlocal last
         small = x[::8, ::8].astype(np.int16)
         shot = max(0, int(np.searchsorted(spans[:, 0], t + .02, side="right")) - 1)
         if last and last[0].shape == small.shape and (np.abs(small - last[0]).max(2) > 24).mean() < .002:
             last = last[0], t, shot  # nothing has moved, not even a line of text
-            continue
+            return
         # A cut or halfway to the last look: about when what is written has changed
         edge = float(spans[shot, 0]) if last is None or shot != last[2] else (last[1] + t) / 2
         seen, stay = look(x), []
@@ -181,6 +182,15 @@ def lines(path, info, spans, progress=lambda f: None, cancelled=lambda: False):
             stay.append(o)
         until(edge, [o for o in open_ if o not in stay])
         last = small, t, shot
-        progress(min(1, t / long))
-    until(long, list(open_))
-    return sorted(out)
+
+    def end():
+        until(long, list(open_))
+        return sorted(out)
+    return take, end
+
+
+def lines(path, info, spans):
+    take, end = looker(info, spans)
+    for t, x in gops.pictures(path, spans, WIDE):
+        take(t, x)
+    return end()

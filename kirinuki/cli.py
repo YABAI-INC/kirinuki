@@ -342,7 +342,7 @@ def _progress(what="", part=0.):
 def _left(q):
     """How long the queue still needs, in words"""
     m = math.ceil((q.get("left") or 0) / 60)
-    return "" if not m else f"{'about' if q['exact'] else 'at least'} {f'{m // 60} h {m % 60} min' if m >= 60 else f'{m} min'} left"
+    return "" if not m else f"{('at least', 'roughly', 'about')[q['known']]} {f'{m // 60} h {m % 60} min' if m >= 60 else f'{m} min'} left"
 
 
 def wait(c, a):

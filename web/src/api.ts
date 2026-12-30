@@ -8,12 +8,12 @@ export type Hit = { video_id: number; name: string; collection: string; start: n
 export type Seen = { id: number; name: string; face: number }
 export type Person = Seen & { kind: 'real' | 'drawn'; hidden: number; faces: number; videos: number; folder: number | null; place: number | null }
 export type IndexOpts = { visual: boolean; subtitles: boolean; speech: string; every: number; sensitivity: number; dedupe: boolean; sub_langs: string[]
-  people: string; screen: boolean; speech_model: string; speech_task: string; speech_lang: string; audio_track: number | null; compress: boolean; compress_quality: number; photos: boolean }
+  people: string; screen: boolean; speech_model: string; speech_task: string; speech_lang: string; audio_track: number | null; compress: boolean; compress_modern: boolean; compress_quality: number; compress_speed: string; photos: boolean }
 export type Stats = { videos: number; seconds: number; bytes: number; indexed: number; index_bytes: number; shots: number; lines: number }
 export type Me = { local: boolean; id: number; name: string; admin: boolean; email: string | null; email_ok: boolean; waiting: boolean; mail: boolean; created: number; used: number; quota: number | null
-  defaults: IndexOpts; compress_uploads: boolean; compress_quality: number; may_compress: boolean; told: boolean; agreed: boolean; stats: Stats }
+  defaults: IndexOpts; compress_uploads: boolean; may_compress: boolean; may_encode: boolean; told: boolean; agreed: boolean; stats: Stats }
 export type Hello = { local: boolean; need_email: boolean; version: string; setup: boolean; signup: 'open' | 'invite' | 'off'; mail: boolean; quota_gb: number
-  compress_uploads: boolean; user_compress: boolean; bucket: boolean; terms: string; operator: string; contact: string; country: string; keep_backups: number; backups: boolean }
+  compress_uploads: boolean; user_compress: boolean; compress_modern: boolean; bucket: boolean; terms: string; operator: string; contact: string; country: string; keep_backups: number; backups: boolean }
 export type Nle = 'premiere' | 'resolve' | 'finalcut' | 'avid' | 'other'
 export type Link = { connected: boolean; linked: boolean; version: string | null }
 export type Program = { name: string; files: string[]; format: string; how: string }

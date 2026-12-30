@@ -251,7 +251,7 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
     {dialog?.kind === 'folder' && <AddFolder me={me} connection={dialog.connection} close={() => setDialog(null)} done={fresh} />}
     {dialog?.kind === 'connections' && <ConnectionsDialog me={me} close={() => setDialog(null)} pick={connection => setDialog({ kind: 'folder', connection })} />}
     {dialog?.kind === 'upload' && <UploadDialog me={me} into={nameOf(dialog.to)} own={!dialog.to.root} close={() => setDialog(null)} go={(files, sub, o) => send(files, { root: dialog.to.root, path: [dialog.to.path, sub.trim()].filter(Boolean).join('/') }, o)} />}
-    {dialog?.kind === 'altered' && <AlteredDialog close={() => setDialog(null)} go={async () => { await dialog.go() }} />}
+    {dialog?.kind === 'altered' && <AlteredDialog modern={uploadOptions(me).compress_modern} close={() => setDialog(null)} go={async () => { await dialog.go() }} />}
     {dialog?.kind === 'tags' && <Modal title={`Tags for ${dialog.ids.length === 1 ? tidy(videosOf(dialog.ids)[0]?.name ?? '') : plural(dialog.ids.length, 'video')}`} close={() => setDialog(null)}><Tags videos={videosOf(dialog.ids)} done={fresh} /></Modal>}
     {dialog?.kind === 'again' && <Reprocess me={me} videos={videosOf(dialog.ids)} close={() => setDialog(null)} done={fresh} />}
     {dialog?.kind === 'details' && shown && <DetailsDialog key={shown.id} v={shown} where={nameOf({ root: shown.folder_id ?? 0, path: shown.collection })} close={() => setDialog(null)} done={fresh} watch={() => watch(shown.id)} download={() => download([shown])} again={() => setDialog({ kind: 'again', ids: [shown.id] })} />}

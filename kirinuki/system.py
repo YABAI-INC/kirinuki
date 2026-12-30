@@ -73,6 +73,19 @@ if WINDOWS:
     subprocess.Popen = _Popen
 
 
+def free_memory():
+    """Bytes that programs can still have, or None where that is not known"""
+    if WINDOWS:
+        class Status(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("load", wintypes.DWORD), *((k, ctypes.c_uint64) for k in ("total", "free", "a", "b", "c", "d", "e"))]
+        s = Status(size=ctypes.sizeof(Status))
+        return s.free if _k.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+    try:
+        return next(int(x.split()[1]) * 1024 for x in open("/proc/meminfo") if x.startswith("MemAvailable"))
+    except (OSError, StopIteration):
+        return None
+
+
 def data_folder():
     """Where the installed app keeps its things. Run from its source or as a portable copy, it keeps them beside itself."""
     if not (ROOT / "installed").exists() or (ROOT / "portable").exists():

@@ -17,7 +17,7 @@ from starlette.routing import Route
 from . import accounts, admin, agent, auth, bins, bucket, care, clips, config, editors, exports, files, hw, jobs, library, local, machines, models, news, ops, panel, people, play, remote, review, search, storage, sync, update, uploads, watch as watching
 from .agent import video
 from .db import db, one, rows, run, tx
-from .ops import log
+from .ops import log, record
 
 User, Admin, Helper = Depends(auth.current), Depends(auth.admin), Depends(auth.helper)
 
@@ -194,7 +194,7 @@ def remove(vid: int, u=User):
 
 @app.post("/api/reindex")
 def reindex(videos: list[int] = Body(), kinds: list[str] = Body(), opts: dict = Body({}), u=User):
-    o = library.options(opts)
+    o = library.as_allowed(library.options(opts), opts, u)
     o.update({k: True for k in kinds if k in ("visual", "subtitles", "screen", "compress")})
     if "speech" in kinds:
         o["speech"] = "always"
@@ -215,7 +215,7 @@ def folders(u=User):
 def link(path: str = Body(), opts: dict = Body({}), u=Admin):
     p = files.local_path(path)
     files.may_link(p)
-    fid = run("INSERT INTO folders(user_id,path,opts) VALUES(?,?,?)", u["id"], str(p), json.dumps(library.options(opts))).lastrowid
+    fid = run("INSERT INTO folders(user_id,path,opts) VALUES(?,?,?)", u["id"], str(p), json.dumps(library.as_allowed(library.options(opts), opts, u))).lastrowid
     return rescan(fid, u)
 
 
@@ -258,12 +258,12 @@ def queue(u=User):
         "CASE WHEN status='queued' THEN j.created ELSE 0 END, CASE WHEN status='queued' THEN j.id ELSE -j.id END LIMIT 1000", u["id"])
     ahead = jobs.forecast() if count.get("queued") or count.get("running") else {}
     for j in listed:
-        left, end, sure = ahead.get(j["id"], (None, 0, False))
+        left, end, sure = ahead.get(j["id"], (None, 0, 0))
         j.update(left=left, ends=end if sure else None)
     mine = [ahead[r["id"]] for r in jobs.of_user(u["id"], "AND status IN('queued','running')") if r["id"] in ahead] if ahead else []
-    # `exact` is False when something could not be estimated, so it takes at least this long
+    # `known`: 2 from what was timed here, 1 partly from how kinds of work usually compare, 0 when some of it is unknown, so it takes at least this long
     return dict(paused=jobs.paused(), pausable=waiting > 0, counts=count, jobs=listed,
-                left=max((m[1] for m in mine), default=None), exact=all(m[2] for m in mine))
+                left=max((m[1] for m in mine), default=None), known=min((m[2] for m in mine), default=2))
 
 
 @app.post("/api/jobs/{action}")
@@ -274,6 +274,7 @@ def job_action(action: str, ids: list[int] = Body([], embed=True), u=User):
         if action == "pause" and not one("SELECT 1 FROM jobs WHERE status IN('queued','running')"):
             raise HTTPException(409, "No tasks are running or queued")
         jobs.pause(action == "pause")
+        record(u, "Paused the queue" if action == "pause" else "Resumed the queue")
     elif action == "front":
         first = one("SELECT min(created) c FROM jobs WHERE status='queued'")["c"] or 0
         for i in ids:

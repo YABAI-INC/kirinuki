@@ -22,8 +22,9 @@ _sorting = threading.Lock()
 
 
 # ---- the job
-def look(path, info, spans, kind, progress=lambda f: None, cancelled=lambda: False):
-    """Faces of one video, each person once per shot: [(seconds, kind, box, how sure, unit vector, small picture)]. `kind`: real, drawn, or a list with one for each shot"""
+def looker(info, spans, kind):
+    """(what to call with each picture of a video, what to call at the end). The end gives its faces, each person once per shot:
+    [(seconds, kind, box, how sure, unit vector, small picture)]. `kind`: real, drawn, or a list with one for each shot"""
     from PIL import Image
     found, held, at = [], [], -1
 
@@ -36,18 +37,20 @@ def look(path, info, spans, kind, progress=lambda f: None, cancelled=lambda: Fal
                 _cut(Image.fromarray(f[5]), f[2], 160).save(out, "WEBP", quality=72)
                 found.append((*f[:5], out.getvalue()))
         held.clear()
-    for t, x in gops.pictures(path, spans):
-        if cancelled():
-            raise InterruptedError
+
+    def take(t, x):
+        nonlocal at
         shot = int(np.searchsorted(spans[:, 0], t + .02, side="right")) - 1
         if shot != at:
             settle()
             at = shot
         k = kind if isinstance(kind, str) else kind[max(0, shot)]
-        held += [(t, k, *f, x) for f in faces.find(x, k)]
-        progress(min(1, t / max(1, info["duration"])))
-    settle()
-    return found
+        held.extend((t, k, *f, x) for f in faces.find(x, k))
+
+    def end():
+        settle()
+        return found
+    return take, end
 
 
 def _cut(im, box, size):

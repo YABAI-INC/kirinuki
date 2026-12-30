@@ -15,7 +15,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, config, jobs, library, media, models, people
+from . import auth, config, jobs, library, media, models, people, settings
 from .db import one, rows, run
 from .ops import record
 
@@ -69,10 +69,12 @@ def claim(kinds: list[str] = Body(), version: str = Body(), about: str = Body(""
             library.second_copy(Path(v["path"]))
         size = Path(v["path"]).stat()
     except (OSError, RuntimeError) as e:
-        jobs.finish(j["id"], "error", str(e)[:300], 0)
+        for x in (j, *j["mates"]):
+            jobs.finish(x["id"], "error", str(e)[:300], 0)
         return None
+    mates = [dict(id=m["id"], kind=m["kind"], opts=m["opts"], video_id=v["id"]) for m in j["mates"]]
     sub = one("SELECT opts FROM jobs WHERE video_id=? AND kind='subtitles' AND status='queued'", v["id"]) if j["kind"] == "visual" else None
-    return dict(job=dict(id=j["id"], kind=j["kind"], opts=j["opts"], video_id=v["id"], engine=models.engine(), subtitles=sub and json.loads(sub["opts"])),
+    return dict(job=dict(id=j["id"], kind=j["kind"], opts=j["opts"], video_id=v["id"], engine=models.engine(), lanes=settings.get("lanes"), mates=mates, subtitles=sub and json.loads(sub["opts"])),
                 video=dict(id=v["id"], info=v["info"], size=size.st_size, mtime=size.st_mtime, ext=Path(v["path"]).suffix.lower()))
 
 

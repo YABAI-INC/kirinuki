@@ -2,7 +2,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { api, bytes, clock, errorText, IndexOpts, Me, plural, thumb, tidy, Track, Video, when } from './api'
 import { Icon } from './icons'
-import { IndexOptions } from './IndexOptions'
+import { IndexOptions, MODERN, packing } from './IndexOptions'
 import { attempt, Form, Modal, Text, Thumb, toast, Toggle } from './ui'
 
 const KIND: Record<string, string> = { visual: 'Visuals', subtitles: 'Subtitles', speech: 'Speech', people: 'People', screen: 'On-screen text', compress: 'Compression' }
@@ -28,39 +28,44 @@ export async function dropped(d: DataTransfer): Promise<Up[]> {
   for (const t of tops) await go(t, '')
   return out
 }
-const usual = (me: Me): IndexOpts => ({ ...me.defaults, compress: me.compress_uploads, compress_quality: me.compress_quality })
+const usual = (me: Me): IndexOpts => ({ ...me.defaults, compress: me.compress_uploads })
+const mine = (me: Me) => ({ compress: me.may_compress, encode: me.may_encode })
 /** What was chosen last time. Compression is remembered apart, and only counts for those who may choose it. */
-export const uploadOptions = (me: Me): IndexOpts => { const read = (k: string) => JSON.parse(localStorage.getItem(k) ?? '{}'), { compress: _, compress_quality: __, ...o } = read('upload-opts'); return { ...usual(me), ...o, ...(me.may_compress && read('upload-compress')) } }
+export const uploadOptions = (me: Me): IndexOpts => { const read = (k: string) => JSON.parse(localStorage.getItem(k) ?? '{}'), o = { ...usual(me), ...read('upload-opts'), ...packing(usual(me)) }, c = read('upload-compress')
+  if (me.may_compress) { o.compress = c.compress ?? o.compress; o.compress_modern = c.compress_modern ?? o.compress_modern }
+  if (me.may_encode) { o.compress_quality = c.compress_quality ?? o.compress_quality; o.compress_speed = c.compress_speed ?? o.compress_speed }
+  return o }
 
-export const Altered = () => <><p><b>Uploaded files are re-encoded to save space.</b> After indexing, each video is compressed (HEVC video, and Opus in place of lossless audio) if this saves at least 15%. The quality loss is minimal, but the result is not identical to the source, and <b>the original is not retained</b>.</p>
+export const Altered = ({ modern }: { modern: boolean }) => <><p><b>Uploaded files are re-encoded to save space.</b> After indexing, each video is compressed (HEVC video, and Opus in place of lossless audio) if this saves at least 15%. The quality loss is minimal, but the result is not identical to the source, and <b>the original is not retained</b>.{!modern && ' Videos that are already HEVC or AV1 are not changed.'}</p>
   <p>Keep a separate copy of any file you need in its original form. To use files without modification, link their network folder instead of uploading them.</p></>
 /** Shown once, before the first files that were dropped in without opening the upload window. */
-export function AlteredDialog({ close, go }: { close: () => void; go: () => Promise<unknown> }) {
-  return <Modal title="Before uploading" close={close}><Form button="Accept and upload" send={async () => { await api('POST', '/me/agree', { to: 'altered' }); close(); go() }}><Altered /></Form></Modal>
+export function AlteredDialog({ modern, close, go }: { modern: boolean; close: () => void; go: () => Promise<unknown> }) {
+  return <Modal title="Before uploading" close={close}><Form button="Accept and upload" send={async () => { await api('POST', '/me/agree', { to: 'altered' }); close(); go() }}><Altered modern={modern} /></Form></Modal>
 }
 
 export function UploadDialog({ me, into, own, close, go }: { me: Me; into: string; own: boolean; close: () => void; go: (files: Up[], sub: string, o: IndexOpts) => void }) {
   const [o, setO] = useState<IndexOpts>(() => uploadOptions(me)), [files, setFiles] = useState<Up[]>([]), [sub, setSub] = useState(''), [over, setOver] = useState(false)
   const input = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null)
   const add = (l: Up[]) => { const good = l.filter(x => VIDEO.test(x.file.name)); if (!good.length) return toast('No supported video or photo files selected', true); setFiles(f => [...f, ...good.filter(x => !f.some(y => y.dir === x.dir && y.file.name === x.file.name && y.file.size === x.file.size))]) }
-  const start = () => { localStorage.setItem('upload-opts', JSON.stringify(o)); if (own && me.may_compress) localStorage.setItem('upload-compress', JSON.stringify({ compress: o.compress, compress_quality: o.compress_quality })); if (own && o.compress && !me.told) api('POST', '/me/agree', { to: 'altered' }).catch(() => {}); close(); go(files, sub, own ? o : { ...o, compress: false }) }
+  const start = () => { localStorage.setItem('upload-opts', JSON.stringify(o)); if (own && (me.may_compress || me.may_encode)) localStorage.setItem('upload-compress', JSON.stringify(packing(o))); if (own && o.compress && !me.told) api('POST', '/me/agree', { to: 'altered' }).catch(() => {}); close(); go(files, sub, own ? o : { ...o, compress: false }) }
   return <Modal title={`Upload to ${into}`} close={close} wide>
     <div className={'drop' + (over ? ' over' : '')} onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); dropped(e.dataTransfer).then(add, x => toast(errorText(x), true)) }}>
       <p>Drop videos, photos or folders here</p><span><button onClick={() => input.current!.click()}>Select files</button> <button onClick={() => folder.current!.click()}>Select folder</button></span>
       <input ref={input} hidden type="file" multiple accept="video/*,image/*,.mkv,.ts,.m2ts,.mts,.mxf,.heic,.heif" onChange={e => { add(listed(e.target.files ?? [])); e.target.value = '' }} />
       <input ref={r => { folder.current = r; r?.setAttribute('webkitdirectory', '') }} hidden type="file" multiple onChange={e => { add(listed(e.target.files ?? [])); e.target.value = '' }} /></div>
     {files.length > 0 && <><ul className="files">{files.map(f => <li key={f.dir + '/' + f.file.name + f.file.size}><span>{f.dir && `${f.dir}/`}{f.file.name}</span><small>{bytes(f.file.size)}</small><button className="link" onClick={() => setFiles(files.filter(x => x !== f))}>Remove</button></li>)}</ul></>}
-    {own ? o.compress && <div className="notice"><Altered /></div> : <p className="notice">Files are saved to the linked folder without modification.</p>}
+    {own ? o.compress && <div className="notice"><Altered modern={o.compress_modern} /></div> : <p className="notice">Files are saved to the linked folder without modification.</p>}
     <Text label="Destination folder" value={sub} set={setSub} placeholder="Optional, for example a project or series name" maxLength={200} />
-    <IndexOptions o={o} set={setO} compress={own && me.may_compress} />
+    <IndexOptions o={o} set={setO} compress={own && mine(me)} />
     <div className="actions"><span>{files.length > 0 && `${plural(files.length, 'file')}, ${bytes(files.reduce((s, f) => s + f.file.size, 0))}`}</span><button onClick={() => setO(usual(me))}>Reset to defaults</button><button className="primary" disabled={!files.length} onClick={start}>Upload</button></div></Modal>
 }
 
 export function Reprocess({ me, videos, close, done }: { me: Me; videos: Video[]; close: () => void; done: () => Promise<unknown> }) {
-  const [o, setO] = useState<IndexOpts>({ ...me.defaults, speech: 'off', subtitles: false, people: 'off', screen: false, compress: false }), [sure, setSure] = useState(false), [err, setErr] = useState(''), may = me.admin || me.may_compress && videos.every(v => !v.folder_id)
+  const [o, setO] = useState<IndexOpts>({ ...me.defaults, speech: 'off', subtitles: false, people: 'off', screen: false, compress: false }), [sure, setSure] = useState(false), [err, setErr] = useState(''), may = me.admin || me.may_compress && videos.every(v => !v.folder_id), modern = videos.filter(v => MODERN.includes(v.codec)).length
   const kinds = [o.visual && 'visual', o.subtitles && 'subtitles', o.speech !== 'off' && 'speech', o.people !== 'off' && 'people', o.screen && 'screen', o.compress && 'compress'].filter(Boolean) as string[]
   const go = async () => { try { await api('POST', '/reindex', { videos: videos.map(v => v.id), kinds, opts: o }); close(); toast('Added to the queue', false, ['Open queue', '#/queue']); await done() } catch (e) { setErr(errorText(e)) } }
-  return <Modal title={`Reindex ${videos.length === 1 ? tidy(videos[0].name) : plural(videos.length, 'video')}`} close={close} wide><IndexOptions o={o} set={setO} compress={may} />
+  return <Modal title={`Reindex ${videos.length === 1 ? tidy(videos[0].name) : plural(videos.length, 'video')}`} close={close} wide><IndexOptions o={o} set={setO} compress={{ compress: may, encode: me.may_encode }} />
+    {o.compress && !o.compress_modern && modern > 0 && <p className="notice">{modern === videos.length ? 'All selected videos are' : `${plural(modern, 'video')} of ${videos.length} are`} already HEVC or AV1 and will not be compressed. Turn on “Include HEVC and AV1 videos” to compress them anyway.</p>}
     {o.compress && <Toggle on={sure} set={setSure}>I understand that compressed files replace the originals</Toggle>}{err && <p className="error">{err}</p>}
     <div className="actions"><button onClick={close}>Cancel</button><button className="primary" disabled={!kinds.length || (o.compress && !sure)} onClick={go}>Add to queue</button></div></Modal>
 }

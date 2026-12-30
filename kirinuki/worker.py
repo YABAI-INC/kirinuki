@@ -1,6 +1,6 @@
 """The process that does the queued work: python -m kirinuki worker. jobs.py starts it and restarts it.
 
-One thread owns heavy GPU work; a second does cheap subtitle extraction. It exits once there has been nothing to do for a while.
+Each lane of jobs.lanes() is a thread that does one job at a time. It exits once there has been nothing to do for a while.
 The same process can work for a server elsewhere (python -m kirinuki worker --server URL): it then fetches the videos and sends
 back what it made. `Here` and `There` are those two places, and nothing else in this file knows which one it has."""
 import base64
@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import queue
 import shutil
 import signal
 import subprocess
@@ -19,12 +20,14 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from . import config, hw, jobs, library, media, models, people, signs, system, text, visual
+from . import config, faces, gops, hw, jobs, library, media, models, people, settings, signs, system, text, visual
 from .db import one, run
 from .ops import log, start_log
 
 IDLE = float(os.environ.get("KIRINUKI_IDLE", "60"))
 CACHE_GB = float(os.environ.get("KIRINUKI_WORK_CACHE_GB", "20"))  # videos a remote machine keeps for the next task on them
+ROOM = 3e9  # bytes of memory that have to be free before a further heavy job starts beside another
+_making = set()  # names of the files compression is writing now
 _stop = threading.Event()  # the app is closing: put work back in the queue
 
 
@@ -39,9 +42,9 @@ def _sound(path):
     return out
 
 
-def _encode(src, tmp, info, quality, progress, cancelled):
+def _encode(src, tmp, info, quality, progress, cancelled, fast=True):
     name = hw.encoders("hevc", ten_bit=True)[0]
-    pre, vf, enc = hw.encode_args(name, "hevc", quality, best=True, ten_bit=True)
+    pre, vf, enc = hw.encode_args(name, "hevc", quality, best=True, ten_bit=True, fast=fast)
     tmp.touch()  # a Windows ffmpeg needs an existing file to translate its path
     cmd = [hw.exe(name), "-v", "error", "-nostdin", "-y", *pre, *media.SAFE, "-i", hw.path_for(name, src), "-map", "0:v:0",
            "-map", "0:a?", "-map", "0:s?", "-map", "0:t?", "-c", "copy", *_sound(src), "-vf", vf, *enc,
@@ -52,8 +55,10 @@ def _encode(src, tmp, info, quality, progress, cancelled):
             if cancelled():
                 p.kill()
                 raise InterruptedError
-            if line.startswith("out_time_us=") and line[12:].strip().isdigit():
-                progress(min(0.95, int(line[12:]) / 1e6 / max(1, info["duration"])))
+            # Pictures and not time: ffmpeg gives the time of the track that is furthest behind, and none at all while a subtitle
+            # track has not had its first line
+            if line.startswith("frame=") and line[6:].strip().isdigit():
+                progress(min(0.95, int(line[6:]) / max(1, info["duration"] * (info.get("fps") or 24))))
         err = p.stderr.read()
     if p.returncode:
         raise RuntimeError(err[-300:])
@@ -71,15 +76,16 @@ def _why_keep(src, tmp, info, new):
         return f"Compression would alter search results (similarity {sim.min():.2f}); original kept"
 
 
-def compress(path, info, quality, progress, cancelled, into=None):
+def compress(path, info, quality, progress, cancelled, into=None, fast=True):
     """Re-encode the video to HEVC and lossless sound to Opus, copy everything else, and keep it only if it is provably fine.
     Returns (new file or None, what to tell). The caller puts it in place with library.swap."""
     src = Path(path)
     if into is None:
         library.second_copy(src)
     tmp = (into or src.parent) / f".{src.stem}.{os.urandom(4).hex()}.kirinuki-tmp.mkv"  # never shared with another run
+    _making.add(tmp.name)
     try:
-        _encode(src, tmp, info, quality, progress, cancelled)
+        _encode(src, tmp, info, quality, progress, cancelled, fast)
         new = media.probe(tmp)
         if why := _why_keep(src, tmp, info, new):
             tmp.unlink()
@@ -88,6 +94,8 @@ def compress(path, info, quality, progress, cancelled, into=None):
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+    finally:
+        _making.discard(tmp.name)
 
 
 def _embed_at(path, ts, info):
@@ -109,6 +117,9 @@ def _work():
 # ---- where the work comes from
 class Here:
     """The queue and files of the app on this computer."""
+
+    def lanes(self):
+        return settings.get("lanes")
 
     def claim(self, kinds):
         job = jobs.claim(kinds)
@@ -140,7 +151,7 @@ class Here:
         src = Path(v["path"])
         for d in (src.parent, _work()):
             for f in d.iterdir() if d.is_dir() else ():
-                if f.name.startswith(f".{src.stem}.") and f.name.endswith(".kirinuki-tmp.mkv"):
+                if f.name.startswith(f".{src.stem}.") and f.name.endswith(".kirinuki-tmp.mkv") and f.name not in _making:
                     f.unlink(missing_ok=True)
 
     def waiting_subtitles(self, job, v):
@@ -181,7 +192,10 @@ class There:
         import httpx
         self.net, self.http = httpx, httpx.Client(base_url=server.rstrip("/") + "/api/work", timeout=httpx.Timeout(60, connect=15),
                                                   headers={"authorization": f"Bearer {key}", "x-kirinuki": "1"})
-        self.beats = {}
+        self.beats, self.most, self.used = {}, 1, {}  # how many lanes the server wants comes with the first job
+
+    def lanes(self):
+        return self.most
 
     def ask(self, method, path, patience=600, **kw):
         """Try again for a while when the connection is the problem, and never when the server says no."""
@@ -213,15 +227,16 @@ class There:
     def claim(self, kinds):
         got = self.ask("POST", "/claim", patience=30, json=dict(kinds=kinds, **self.about()))
         if got:
-            models.told = got["job"]["engine"]
+            models.told, self.most = got["job"]["engine"], got["job"].get("lanes", 1)
         return got and (got["job"], got["video"])
 
     def path(self, job, v):
         """Fetch the video, or use it again if the last task on this machine needed it too."""
         d = _work()
         f, part = d / f"{v['id']}-{v['size']}-{int(v['mtime'])}{v['ext']}", d / f"{job['id']}.fetch"
+        self.used[job["id"]] = f
         if not f.exists():
-            kept = sorted((x for x in d.iterdir() if x.is_file() and not x.name.startswith(".")), key=lambda x: x.stat().st_mtime)
+            kept = sorted((x for x in d.iterdir() if x.is_file() and not x.name.startswith(".") and x.suffix != ".fetch" and x not in self.used.values()), key=lambda x: x.stat().st_mtime)
             while kept and sum(x.stat().st_size for x in kept) + v["size"] > CACHE_GB * 1e9:
                 kept.pop(0).unlink(missing_ok=True)
             if shutil.disk_usage(d).free < v["size"] * 2 + 2e9:
@@ -296,6 +311,7 @@ class There:
     def finish(self, job, status, message, seconds):
         if b := self.beats.pop(job["id"], None):
             b["over"].set()
+        self.used.pop(job["id"], None)
         (_work() / f"{job['id']}.fetch").unlink(missing_ok=True)
         try:
             self.ask("POST", f"/{job['id']}/done", json=dict(status=status, message=message, seconds=seconds))
@@ -326,22 +342,13 @@ def _do(place, job, v, progress, cancelled):
         lines = text.subtitles(path, info, o["sub_langs"])
         place.lines(job, v, "subtitles", lines)
         return f"{len(lines)} lines"
-    if job["kind"] == "people":
-        spans, codes, shot = place.shots(job, v)
-        kind = o["people"] if o["people"] in ("real", "drawn") else people.kinds(codes, shot, len(spans))
-        found = people.look(path, info, spans, kind, progress, cancelled)
-        place.people(job, v, found)
-        return f"{len(found)} faces"
-    if job["kind"] == "screen":
-        lines = signs.lines(path, info, place.shots(job, v)[0], progress, cancelled)
-        place.lines(job, v, "screen", lines)
-        return "1 text" if len(lines) == 1 else f"{len(lines)} texts"
     if job["kind"] == "speech":
         lines = text.speech(path, info, o["speech_model"], o["speech_lang"], o["speech_task"], o["audio_track"],
                             progress, cancelled)
         place.lines(job, v, "speech", lines)
         return f"{len(lines)} lines"
-    tmp, msg = compress(path, info, o["compress_quality"], progress, cancelled, place.workplace(v))
+    tmp, msg = compress(path, info, o["compress_quality"], progress, cancelled, place.workplace(v),
+                        o.get("compress_speed", "fast") != "best")
     if tmp:
         try:
             place.swap(job, v, tmp)
@@ -350,10 +357,82 @@ def _do(place, job, v, progress, cancelled):
     return msg
 
 
-def _loop(place, kinds, last):
+def _watch(place, all_, v):
+    """Faces and text on screen, or one of them: {job id: (status, message)}. `all_`: [(job, progress, cancelled)]. The pictures are read
+    once, each task looks at them on a thread of its own, and one that fails or is cancelled leaves the other alone."""
+    info, path, first = json.loads(v["info"]), place.path(all_[0][0], v), all_[0][0]
+    spans, codes, shot = place.shots(first, v)
+    long, todo, out = max(1, info["duration"]), [], {}
+
+    def work(job, progress, cancelled, waiting):
+        try:
+            o = json.loads(job["opts"])
+            if job["kind"] == "screen":
+                take, end = signs.looker(info, spans)
+            else:
+                take, end = people.looker(info, spans, o["people"] if o["people"] in ("real", "drawn") else people.kinds(codes, shot, len(spans)))
+            while (x := waiting.get()) is not None:
+                if isinstance(x, BaseException):
+                    raise x
+                if cancelled():
+                    raise InterruptedError
+                take(*x)
+                progress(min(1, x[0] / long))
+            found = end()
+            if job["kind"] == "screen":
+                place.lines(job, v, "screen", found)
+                out[job["id"]] = "done", "1 text" if len(found) == 1 else f"{len(found)} texts"
+            else:
+                place.people(job, v, found)
+                out[job["id"]] = "done", f"{len(found)} faces"
+        except BaseException as e:
+            out[job["id"]] = _failed(job, e)
+
+    for job, progress, cancelled in all_:
+        waiting = queue.Queue(8)
+        todo.append((threading.Thread(target=work, args=(job, progress, cancelled, waiting), daemon=True), waiting))
+        todo[-1][0].start()
+
+    def give(n, x):
+        """False once nobody takes it any more"""
+        th, waiting = todo[n]
+        while th.is_alive():
+            try:
+                waiting.put(x, timeout=.5)
+                return True
+            except queue.Full:
+                pass
+        return False
+    end, wide = None, tuple(signs.WIDE if job["kind"] == "screen" else faces.WIDE for job, *_ in all_)
+    try:
+        for t, xs in gops.pictures(path, spans, wide):
+            if not sum(give(n, (t, x)) for n, x in enumerate(xs)):
+                break
+    except Exception as e:
+        end = e
+    for n in range(len(todo)):
+        give(n, end)
+    for th, _ in todo:
+        th.join()
+    return out
+
+
+def _failed(job, e):
+    if isinstance(e, InterruptedError):
+        return ("queued", "") if _stop.is_set() else ("cancelled", "")
+    log.error("Job %s (%s) of video %s failed", job["id"], job["kind"], job["video_id"], exc_info=e)
+    return "error", str(e)[:300] or type(e).__name__
+
+
+def _loop(place, lane, last):
+    """`last`: when each lane last had work, and infinity while it has some"""
     while not _stop.is_set():
         try:
-            got = place.claim(kinds)
+            most = place.lanes()
+            beside = most > 1 and lane != "io" and any(last[x] == float("inf") for x in jobs.LANES if x not in (lane, "io"))
+            free = system.free_memory() if beside else None
+            kinds = jobs.lanes(most)[lane]
+            got = place.claim(kinds) if kinds and (free is None or free > ROOM) else None
         except PermissionError as e:  # the key was withdrawn, or this machine needs an update
             log.error("%s", e)
             _stop.set()
@@ -364,18 +443,16 @@ def _loop(place, kinds, last):
         if not got:
             _stop.wait(0.5 if isinstance(place, Here) else 3)
             continue
-        last[kinds] = float("inf")
+        last[lane] = float("inf")
         (job, v), t = got, time.monotonic()
-        progress, cancelled = place.start(job, v)
+        both = [(j, *place.start(j, v)) for j in (job, *job.get("mates", ()))]
         try:
-            status, msg = "done", _do(place, job, v, progress, cancelled)
-        except InterruptedError:
-            status, msg = ("queued", "") if _stop.is_set() else ("cancelled", "")
-        except Exception as e:
-            log.exception("Job %s (%s) of video %s failed", job["id"], job["kind"], job["video_id"])
-            status, msg = "error", str(e)[:300] or type(e).__name__
-        place.finish(job, status, msg, time.monotonic() - t)
-        last[kinds] = time.monotonic()
+            ended = _watch(place, both, v) if job["kind"] in jobs.TOGETHER else {job["id"]: ("done", _do(place, *both[0][:1], v, *both[0][1:]))}
+        except BaseException as e:
+            ended = {j["id"]: _failed(j, e) for j, *_ in both}
+        for j, *_ in both:
+            place.finish(j, *ended[j["id"]], (time.monotonic() - t) * (jobs.SHARE[j["kind"]] if len(both) > 1 else 1))
+        last[lane] = time.monotonic()
 
 
 def main(server="", key="", attached=False):
@@ -385,8 +462,8 @@ def main(server="", key="", attached=False):
     place = There(server, key) if server else Here()
     if attached:  # the app holds the other end of this pipe. It closes when the app asks us to stop, and when the app is gone
         threading.Thread(target=lambda: (sys.stdin.buffer.read(), _stop.set()), daemon=True).start()
-    last = dict.fromkeys(jobs.LANES.values(), time.monotonic())  # when each lane last had work
-    lanes = [threading.Thread(target=_loop, args=(place, kinds, last), name=name, daemon=True) for name, kinds in jobs.LANES.items()]
+    last = dict.fromkeys(jobs.LANES, time.monotonic())
+    lanes = [threading.Thread(target=_loop, args=(place, lane, last), name=lane, daemon=True) for lane in jobs.LANES]
     for t in lanes:
         t.start()
     while not _stop.wait(0.5):

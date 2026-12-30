@@ -39,7 +39,7 @@ def _needs_email():
 def hello():
     """What the sign-in page needs to know."""
     return dict(version=config.VERSION, local=local.ON, need_email=_needs_email(), setup=not one("SELECT 1 FROM users"), signup=settings.get("signup"), mail=bool(config.SMTP),
-                quota_gb=settings.get("quota_gb"), compress_uploads=settings.get("compress_uploads"), user_compress=settings.get("user_compress"), bucket=library.in_bucket(), terms=config.TERMS,
+                quota_gb=settings.get("quota_gb"), compress_uploads=settings.get("compress_uploads"), user_compress=settings.get("user_compress"), compress_modern=settings.get("compress_modern"), bucket=library.in_bucket(), terms=config.TERMS,
                 **{k: settings.get(k) for k in ("operator", "contact", "country", "keep_backups", "backups")})
 
 
@@ -182,7 +182,8 @@ def _reader(authorization: str | None = Header(None), kirinuki_session: str | No
 def me(u=Depends(_reader)):
     used, limit = library.usage(u)
     return dict(id=u["id"], name=u["name"], admin=bool(u["admin"]), email=u["email"], email_ok=bool(u["email_ok"]),
-                local=local.ON, waiting=bool(u["waiting"]), mail=bool(config.SMTP), created=u["created"], used=used, quota=limit, defaults=library.DEFAULTS, compress_uploads=settings.get("compress_uploads"), compress_quality=settings.get("compress_quality"), may_compress=library.may_compress(u),
+                local=local.ON, waiting=bool(u["waiting"]), mail=bool(config.SMTP), created=u["created"], used=used, quota=limit, defaults=library.as_allowed(dict(library.DEFAULTS), {}, u),
+                compress_uploads=settings.get("compress_uploads"), may_compress=library.may_compress(u), may_encode=library.may_encode(u),
                 told=bool(u["altered_at"]), agreed=bool(u["admin"]) or local.ON or u["terms"] == config.TERMS, stats=search.stats(u["id"]))
 
 

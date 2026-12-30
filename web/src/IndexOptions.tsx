@@ -4,8 +4,8 @@ import { Range, Select, Toggle } from './ui'
 export const WHO: [string, string][] = [['off', 'Off'], ['auto', 'Automatic (live action or animation, per shot)'], ['real', 'Live action only'], ['drawn', 'Animation only']]
 const LANGS: [string, string][] = [['', 'Detect automatically'], ['ja', 'Japanese'], ['en', 'English'], ['zh', 'Chinese'], ['ko', 'Korean'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']]
 
-/** `photos`: only asked for folders, as an uploaded photo is clearly wanted. `compress`: only for those who may choose it. Network folders are never compressed. */
-export function IndexOptions({ o, set, compress, photos }: { o: IndexOpts; set: (o: IndexOpts) => void; compress?: boolean; photos?: boolean }) {
+/** `photos`: only asked for folders, as an uploaded photo is clearly wanted. `compress`: which compression settings this person may choose, if any. Network folders are never compressed. */
+export function IndexOptions({ o, set, compress, photos }: { o: IndexOpts; set: (o: IndexOpts) => void; compress?: May | false; photos?: boolean }) {
   const up = (x: Partial<IndexOpts>) => set({ ...o, ...x })
   return <div className="option-groups">
     <fieldset><legend>Visuals</legend>
@@ -30,14 +30,22 @@ export function IndexOptions({ o, set, compress, photos }: { o: IndexOpts; set: 
     <fieldset><legend>People</legend>
       <Select label="Face detection" value={o.people === 'both' ? 'auto' : o.people} set={people => up({ people })} options={WHO} hint="Groups detected faces by person to enable search by person. Face data is stored only on this server and can be deleted on the People page." />
     </fieldset>
-    {compress && <Compress o={o} set={set} />}</div>
+    {compress && (compress.compress || compress.encode && o.compress) && <Compress o={o} set={set} may={compress} />}</div>
 }
 
-/** Whether the files are made smaller, for those who may choose. */
-export function Compress({ o, set }: { o: IndexOpts; set: (o: IndexOpts) => void }) {
+type May = { compress: boolean; encode: boolean }
+export const SPEED: [string, string][] = [['fast', 'Fast (default)'], ['best', 'Smallest files (slower)']]
+export const PRESET = '“Smallest files” takes about twice as long and produces video streams a few percent smaller at the same quality value.'
+export const MODERN = ['hevc', 'av1']
+export const packing = ({ compress, compress_modern, compress_quality, compress_speed }: IndexOpts) => ({ compress, compress_modern, compress_quality, compress_speed })
+
+/** Whether and how the files are made smaller, as far as this person may choose. */
+export function Compress({ o, set, may }: { o: IndexOpts; set: (o: IndexOpts) => void; may: May }) {
   const up = (x: Partial<IndexOpts>) => set({ ...o, ...x })
   return <fieldset><legend>Storage</legend>
-      <Toggle on={o.compress} set={compress => up({ compress })} hint="Replaces the source file with an HEVC version if this saves at least 15% and leaves search results unchanged. The original is not retained.">Compress source files</Toggle>
-      {o.compress && <Range label="Quality" value={44 - o.compress_quality} set={n => up({ compress_quality: 44 - n })} min={8} max={26} step={1} hint="Higher values preserve more detail and save less space." />}
+      {may.compress && <Toggle on={o.compress} set={compress => up({ compress })} hint="Replaces the source file with an HEVC version if this saves at least 15% and leaves search results unchanged. The original is not retained.">Compress source files</Toggle>}
+      {may.compress && o.compress && <Toggle on={o.compress_modern} set={compress_modern => up({ compress_modern })} hint="These formats are already compressed efficiently. HEVC videos can often still be reduced, AV1 videos rarely, and each additional pass lowers quality.">Include HEVC and AV1 videos</Toggle>}
+      {may.encode && o.compress && <><Range label="Quality" value={44 - o.compress_quality} set={n => up({ compress_quality: 44 - n })} min={8} max={26} step={1} hint="Higher values preserve more detail and save less space." />
+        <Select label="Encoder preset" value={o.compress_speed} set={compress_speed => up({ compress_speed })} options={SPEED} hint={PRESET} /></>}
     </fieldset>
 }

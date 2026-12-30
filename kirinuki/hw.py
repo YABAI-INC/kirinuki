@@ -132,12 +132,13 @@ def decode_args(name, codec, pix_fmt):
 
 
 # ---- encoding
-def encode_args(name, codec, quality, best=False, ten_bit=False):
-    """(arguments before -i, filters to append, encoder arguments). Lower `quality` is better, as with CRF."""
+def encode_args(name, codec, quality, best=False, ten_bit=False, fast=False):
+    """(arguments before -i, filters to append, encoder arguments). Lower `quality` is better, as with CRF. `best`: for keeping, and with
+    `fast` at about twice the speed for files a few percent larger."""
     q, fmt = str(quality), "p010le" if ten_bit else "nv12"
     main10 = ["-profile:v", "main10"] if ten_bit else []
     if name == "cuda":
-        tune = ["-preset", "p6", "-tune", "hq", "-spatial-aq", "1", "-temporal-aq", "1", "-rc-lookahead", "32"] if best \
+        tune = ["-preset", "p4" if fast else "p6", "-tune", "hq", "-spatial-aq", "1", "-temporal-aq", "1", "-rc-lookahead", "32"] if best \
             else ["-preset", "p4"]
         return (["-hwaccel", "cuda"] if best else []), f"format={'p010le' if ten_bit else 'yuv420p'}", \
             ["-c:v", f"{codec}_nvenc", *tune, "-rc", "vbr", "-cq", q, "-b:v", "0"]
@@ -145,17 +146,17 @@ def encode_args(name, codec, quality, best=False, ten_bit=False):
         qp = [x for k in ("-qp_i", "-qp_p", *(["-qp_b"] if codec == "h264" else [])) for x in (k, q)]
         # Some ffmpeg builds ruin the picture when converting nv12 straight to p010, so 10-bit goes through planar first.
         return (["-hwaccel", "d3d11va"] if best else []), f"{'format=yuv420p10le,' if ten_bit else ''}format={fmt}", \
-            ["-c:v", f"{codec}_amf", "-usage", "transcoding", "-quality", "quality" if best else "balanced", "-rc", "cqp",
+            ["-c:v", f"{codec}_amf", "-usage", "transcoding", "-quality", "quality" if best and not fast else "balanced", "-rc", "cqp",
              *qp, *main10]
     if name == "qsv":
-        return [], f"format={fmt}", ["-c:v", f"{codec}_qsv", "-preset", "slow" if best else "medium", "-global_quality", q, *main10]
+        return [], f"format={fmt}", ["-c:v", f"{codec}_qsv", "-preset", "slow" if best and not fast else "medium", "-global_quality", q, *main10]
     if name == "videotoolbox":  # its scale runs the other way, from 1 to 100
         return [], f"format={fmt}", ["-c:v", f"{codec}_videotoolbox", "-q:v", str(max(1, min(100, 118 - 2 * quality))), *main10, *(["-tag:v", "hvc1"] if codec == "hevc" else [])]
     if name == "vaapi":
         return ["-vaapi_device", _vaapi_node()], f"format={fmt},hwupload", \
             ["-c:v", f"{codec}_vaapi", "-rc_mode", "CQP", "-qp", q, *main10]
     return [], f"format={'yuv420p10le' if ten_bit else 'yuv420p'}", \
-        ["-c:v", "libx265" if codec == "hevc" else "libx264", "-preset", "medium" if best else "veryfast", "-crf", q,
+        ["-c:v", "libx265" if codec == "hevc" else "libx264", "-preset", ("fast" if fast else "medium") if best else "veryfast", "-crf", q,
          *(["-x265-params", "log-level=error"] if codec == "hevc" else [])]
 
 

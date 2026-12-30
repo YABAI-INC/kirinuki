@@ -68,7 +68,9 @@ Who can join, upload limits, compression, backups and folder scans are changed i
 ## Uploads and compression
 
 - Uploads arrive in pieces. After a dropped connection they continue by themselves. After closing the page, choose the same file again and it continues where it stopped. Unfinished uploads are deleted after 7 days without progress.
-- Each upload is compressed after indexing, if that saves at least 15%: the picture to HEVC, and lossless sound to Opus. The original is then deleted. Users cannot turn this off. They are told before their first upload and in the upload window, and the terms say it too. Administrators choose it for each upload. Under **Admin, Server** they can also let users choose, change the default, or change the quality.
+- Each upload is compressed after indexing, if that saves at least 15%: the picture to HEVC, and lossless sound to Opus. The original is then deleted. Users cannot turn this off. They are told before their first upload and in the upload window, and the terms say it too. Administrators choose it for each upload.
+- Videos that are HEVC or AV1 already are left as they are, unless **Compress HEVC and AV1 videos** is on.
+- Under **Admin, Server** administrators change the default, the quality and the encoder preset, and decide separately whether users can turn compression on or off and whether they can change the encoder settings.
 - A file somebody uploads twice is stored once. Files are never compared between people.
 - Videos in linked network and cloud folders are never compressed.
 
@@ -80,6 +82,8 @@ Indexing, speech to text and compression can run on other computers with a graph
 2. On the other computer, install the same version of Kirinuki and put the two lines in its `data/env`.
 3. Run `./install-service.sh --worker` there. To try it first: `./python.sh -m kirinuki worker`.
 4. If the server has no graphics card, turn off **Process tasks on this server**.
+
+**Simultaneous tasks per machine**, on the same page, lets a machine with a graphics card work on up to three heavy tasks at once: AI on the card, faces and on-screen text on the processor, and compression on the card's video encoder. The default is one. A further task starts only while 3 GB of memory is free.
 
 The machine connects to the server, so it needs no open ports. It asks for work, fetches the video, and sends back the result. If it stops, its work goes to another machine after 90 seconds. Its key can read every video that is waiting for work, so use only machines you control, and remove a lost one under **Admin, Hardware**. It refuses to connect without HTTPS.
 

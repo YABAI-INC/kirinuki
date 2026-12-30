@@ -245,13 +245,16 @@ def test_estimates_follow_the_speed_of_earlier_tasks(live):
         run("UPDATE videos SET duration=100 WHERE id=?", vid)
         ann.post("/api/reindex", json=dict(videos=[vid], kinds=["visual", "subtitles", "speech"]))
         q = ann.get("/api/jobs").json()
-        assert not q["exact"] and seen()["visual"]["left"] is None and seen()["visual"]["ends"] is None
+        assert not q["known"] and seen()["visual"]["left"] is None and seen()["visual"]["ends"] is None
         now = seen()
         how = one(f"SELECT {jobs.WORK} FROM jobs JOIN videos v ON v.id=video_id WHERE jobs.id=?", now["speech"]["id"])["how"]
-        run("INSERT INTO paces VALUES('visual','',0,20,1000),('speech',?,0,50,1000)", how)
+        run("INSERT INTO paces VALUES('visual','',0,20,1000)")
+        guess, q = seen()["speech"]["left"], ann.get("/api/jobs").json()
+        assert q["known"] == 1 and guess == pytest.approx(.0306 * 100 * 20 / 14.2, rel=.01)  # never timed here: scaled by what was
+        run("INSERT INTO paces VALUES('speech',?,0,50,1000)", how)
         now, q = seen(), ann.get("/api/jobs").json()
         assert (now["visual"]["left"], now["speech"]["left"], now["subtitles"]["left"]) == (2, 5, 0)
-        assert now["subtitles"]["ends"] == now["visual"]["ends"] and q["exact"] and q["left"] == 7  # one after the other, subtitles alongside
+        assert now["subtitles"]["ends"] == now["visual"]["ends"] and q["known"] == 2 and q["left"] == 7  # one after the other, subtitles alongside
         assert bob.get("/api/jobs").json()["left"] is None
         # Half done after 10 s: its own speed counts now, and what comes after it waits for that long
         run("UPDATE jobs SET status='running', progress=.5, started=? WHERE id=?", time.time() - 10, now["visual"]["id"])
@@ -259,7 +262,7 @@ def test_estimates_follow_the_speed_of_earlier_tasks(live):
         assert now["visual"]["left"] == pytest.approx(10, abs=.5) and now["speech"]["ends"] == pytest.approx(15, abs=.5)
         jobs.finish(now["visual"]["id"], "done", "", 4)
         p = one("SELECT * FROM paces WHERE kind='visual'")
-        assert (p["seconds"], p["work"]) == (22, 1000)
+        assert (p["seconds"], p["work"]) == (23.6, 1080)
         settings.put("work_here", False)  # nobody to do it, so no end in sight
         assert seen()["speech"]["ends"] is None and seen()["speech"]["left"] == 5
     finally:

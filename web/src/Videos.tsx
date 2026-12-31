@@ -1,5 +1,5 @@
 /* What can be done with videos in the file tree: adding them, seeing and changing their details, processing them again. */
-import { ReactNode, useEffect, useRef, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { api, bytes, clock, errorText, IndexOpts, Me, plural, thumb, tidy, Track, Video, when } from './api'
 import { Icon } from './icons'
 import { IndexOptions, MODERN, packing } from './IndexOptions'
@@ -60,11 +60,22 @@ export function UploadDialog({ me, into, own, close, go }: { me: Me; into: strin
     <div className="actions"><span>{files.length > 0 && `${plural(files.length, 'file')}, ${bytes(files.reduce((s, f) => s + f.file.size, 0))}`}</span><button onClick={() => setO(usual(me))}>Reset to defaults</button><button className="primary" disabled={!files.length} onClick={start}>Upload</button></div></Modal>
 }
 
+/** The audio tracks that these videos have. With several videos, a track is named only where the name is the same in all that have it. */
+function audioTracks(videos: Video[]): [string, string][] {
+  const heard = videos.filter(v => v.audio.length), most = Math.max(0, ...heard.map(v => v.audio.length))
+  if (!most) return [['', 'No audio']]
+  const same = (l: string[]) => new Set(l).size === 1 ? l[0] : '', usual = same(heard.map(v => trackName(v.audio.find(t => t.default) ?? v.audio[0])))
+  return [['', usual ? `Default track (${usual})` : 'Default track'], ...Array.from({ length: most }, (_, i): [string, string] => {
+    const have = heard.filter(v => v.audio[i]), name = same(have.map(v => trackName(v.audio[i])))
+    return [String(i), [name === `Track ${i + 1}` ? name : `${i + 1}: ${name || 'names differ'}`, have.length < heard.length && `not in all videos (${have.length} of ${heard.length})`].filter(Boolean).join(', ')]
+  })]
+}
+
 export function Reprocess({ me, videos, close, done }: { me: Me; videos: Video[]; close: () => void; done: () => Promise<unknown> }) {
-  const [o, setO] = useState<IndexOpts>({ ...me.defaults, speech: 'off', subtitles: false, people: 'off', screen: false, compress: false }), [sure, setSure] = useState(false), [err, setErr] = useState(''), may = me.admin || me.may_compress && videos.every(v => !v.folder_id), modern = videos.filter(v => MODERN.includes(v.codec)).length
+  const [o, setO] = useState<IndexOpts>({ ...me.defaults, speech: 'off', subtitles: false, people: 'off', screen: false, compress: false }), [sure, setSure] = useState(false), [err, setErr] = useState(''), may = me.admin || me.may_compress && videos.every(v => !v.folder_id), modern = videos.filter(v => MODERN.includes(v.codec)).length, tracks = useMemo(() => audioTracks(videos), [videos])
   const kinds = [o.visual && 'visual', o.subtitles && 'subtitles', o.speech !== 'off' && 'speech', o.people !== 'off' && 'people', o.screen && 'screen', o.compress && 'compress'].filter(Boolean) as string[]
   const go = async () => { try { await api('POST', '/reindex', { videos: videos.map(v => v.id), kinds, opts: o }); close(); toast('Added to the queue', false, ['Open queue', '#/queue']); await done() } catch (e) { setErr(errorText(e)) } }
-  return <Modal title={`Reindex ${videos.length === 1 ? tidy(videos[0].name) : plural(videos.length, 'video')}`} close={close} wide><IndexOptions o={o} set={setO} compress={{ compress: may, encode: me.may_encode }} />
+  return <Modal title={`Reindex ${videos.length === 1 ? tidy(videos[0].name) : plural(videos.length, 'video')}`} close={close} wide><IndexOptions o={o} set={setO} compress={{ compress: may, encode: me.may_encode }} tracks={tracks} />
     {o.compress && !o.compress_modern && modern > 0 && <p className="notice">{modern === videos.length ? 'All selected videos are' : `${plural(modern, 'video')} of ${videos.length} are`} already HEVC or AV1 and will not be compressed. Turn on “Include HEVC and AV1 videos” to compress them anyway.</p>}
     {o.compress && <Toggle on={sure} set={setSure}>I understand that compressed files replace the originals</Toggle>}{err && <p className="error">{err}</p>}
     <div className="actions"><button onClick={close}>Cancel</button><button className="primary" disabled={!kinds.length || (o.compress && !sure)} onClick={go}>Add to queue</button></div></Modal>
@@ -90,7 +101,7 @@ export function Status({ v }: { v: Video }) {
 const names = (() => { try { return new Intl.DisplayNames(['en'], { type: 'language' }) } catch { return null } })()
 const OLD: Record<string, string> = { ger: 'de', fre: 'fr', chi: 'zh', cze: 'cs', dut: 'nl', gre: 'el', per: 'fa', rum: 'ro', slo: 'sk' }  // older three-letter codes the browser does not know
 export const language = (c: string) => { if (!c || c === 'und') return ''; try { return names?.of(OLD[c] ?? c) ?? c } catch { return c } }
-export const trackName = (t: Stream) => [language(t.lang), t.title].filter(Boolean).join(', ') || `Track ${t.index + 1}`
+export const trackName = (t: Pick<Stream, 'index' | 'lang' | 'title'>) => [language(t.lang), t.title].filter(Boolean).join(', ') || `Track ${t.index + 1}`
 const rate = (n: number) => !n ? '' : n > 1e6 ? `${(n / 1e6).toFixed(1)} Mbit/s` : `${Math.round(n / 1e3)} kbit/s`
 const facts = (t: Stream) => [t.codec.toUpperCase().replace(/_/g, ' '), t.width && `${t.width} × ${t.height}`, t.fps && `${t.fps} fps`, t.pix_fmt?.includes('10') && '10-bit', t.hdr && 'HDR', t.channels && (t.layout || `${t.channels} channels`), t.rate && `${t.rate / 1000} kHz`, rate(t.bitrate), t.forced && 'forced'].filter(Boolean).join(', ')
 

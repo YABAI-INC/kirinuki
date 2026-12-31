@@ -10,14 +10,18 @@ const shown = () => [...document.querySelectorAll<HTMLElement>('[data-spot]')].f
 export function Pane({ name, title, icon, open, close, width, setWidth, usual, order, setOrder, children }: { name: Spot; title: string; icon: string; open: boolean; close: () => void; width: number; setWidth: (n: number) => void; usual: number
   order: Spot[]; setOrder: (l: Spot[]) => void; children: ReactNode }) {
   const [held, setHeld] = useState(false), at = order.indexOf(name), right = at > order.indexOf('main')  // on the right, the edge to pull is the left one
-  const fit = (n: number) => setWidth(Math.round(Math.max(200, Math.min(innerWidth * 0.5, n))))
+  const within = (n: number) => Math.round(Math.max(200, Math.min(innerWidth * 0.5, n))), fit = (n: number) => setWidth(within(n))
   const follow = (e: React.PointerEvent, move: (m: PointerEvent) => void, done: (kept: boolean) => void) => {
     const t = e.currentTarget as HTMLElement, off = new AbortController(), o = { signal: off.signal }; t.setPointerCapture(e.pointerId)
     const end = (kept: boolean) => { off.abort(); done(kept) }
     t.addEventListener('pointermove', move, o); t.addEventListener('pointerup', () => end(true), o); t.addEventListener('pointercancel', () => end(false), o)
     addEventListener('keydown', k => { if (k.key === 'Escape') end(false) }, o)
   }
-  const pull = (e: React.PointerEvent) => { const x = e.clientX; follow(e, m => fit(width + (m.clientX - x) * (right ? -1 : 1)), () => {}) }
+  // While it is pulled only the style changes. Setting the width draws the whole page again, so that waits for the release.
+  const pull = (e: React.PointerEvent) => {
+    const x = e.clientX, pane = e.currentTarget.parentElement!, show = (n: number) => pane.style.setProperty('--wide', `${n}px`); let now = width
+    follow(e, m => { now = within(width + (m.clientX - x) * (right ? -1 : 1)); show(now) }, kept => { if (kept) setWidth(now); else show(width) })
+  }
   const carry = (e: React.PointerEvent) => {
     if (e.button || (e.target as Element).closest('button') || innerWidth <= 860) return
     const x = e.clientX; let next = order

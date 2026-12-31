@@ -4,8 +4,9 @@ import { Range, Select, Toggle } from './ui'
 export const WHO: [string, string][] = [['off', 'Off'], ['auto', 'Automatic (live action or animation, per shot)'], ['real', 'Live action only'], ['drawn', 'Animation only']]
 const LANGS: [string, string][] = [['', 'Detect automatically'], ['ja', 'Japanese'], ['en', 'English'], ['zh', 'Chinese'], ['ko', 'Korean'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']]
 
-/** `photos`: only asked for folders, as an uploaded photo is clearly wanted. `compress`: which compression settings this person may choose, if any. Network folders are never compressed. */
-export function IndexOptions({ o, set, compress, photos }: { o: IndexOpts; set: (o: IndexOpts) => void; compress?: May | false; photos?: boolean }) {
+/** `photos`: only asked for folders, as an uploaded photo is clearly wanted. `compress`: which compression settings this person may choose, if any. Network folders are never compressed.
+ *  `tracks`: the audio tracks to choose from, where the files are known. */
+export function IndexOptions({ o, set, compress, photos, tracks }: { o: IndexOpts; set: (o: IndexOpts) => void; compress?: May | false; photos?: boolean; tracks?: [string, string][] }) {
   const up = (x: Partial<IndexOpts>) => set({ ...o, ...x })
   return <div className="option-groups">
     <fieldset><legend>Visuals</legend>
@@ -22,7 +23,8 @@ export function IndexOptions({ o, set, compress, photos }: { o: IndexOpts; set: 
       {o.speech !== 'off' && <><Select label="Transcription model" value={o.speech_model} set={speech_model => up({ speech_model })} options={[['tiny', 'Tiny (fastest)'], ['base', 'Base'], ['small', 'Small (balanced)'], ['medium', 'Medium (better translation)'], ['large-v3', 'Large v3 (most accurate, slowest)']]} />
         <Select label="Output language" value={o.speech_task} set={speech_task => up({ speech_task })} options={[['both', 'Original and English translation'], ['transcribe', 'Original language'], ['translate', 'English translation']]} />
         <Select label="Spoken language" value={o.speech_lang} set={speech_lang => up({ speech_lang })} options={LANGS} />
-        <label className="field"><span>Audio track</span><input type="number" min={1} placeholder="Default track" value={o.audio_track === null ? '' : o.audio_track + 1} onChange={e => up({ audio_track: e.target.value ? Math.max(0, +e.target.value - 1) : null })} /></label></>}
+        {tracks ? <Select label="Audio track" value={tracks.some(t => t[0] === String(o.audio_track)) ? String(o.audio_track) : ''} disabled={tracks.length < 2} set={s => up({ audio_track: s ? +s : null })} options={tracks} hint={tracks.some(t => t[1].includes('not in all')) ? 'Videos without the selected track use their default track.' : undefined} />
+          : <label className="field"><span>Audio track</span><input type="number" min={1} placeholder="Default track" value={o.audio_track === null ? '' : o.audio_track + 1} onChange={e => up({ audio_track: e.target.value ? Math.max(0, +e.target.value - 1) : null })} /><small>Files without this track use their default track.</small></label>}</>}
     </fieldset>
     <fieldset><legend>On-screen text</legend>
       <Toggle on={o.screen} set={screen => up({ screen })} hint="Detects signs, titles and burned-in captions in 50 languages using OCR. Processing takes about one minute per hour of video.">Recognize on-screen text</Toggle>

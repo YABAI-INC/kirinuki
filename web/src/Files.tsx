@@ -41,7 +41,7 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
   const [view, setView] = useStored<View>('tree-view', VIEW), [openList, setOpenList] = useStored<string[] | null>('tree-folders', null)
   const [filter, setFilter] = useState(''), [marked, setMarked] = useState<Set<string>>(new Set()), [at, setAt] = useState(''), anchor = useRef('')
   const [naming, setNaming] = useState(''), [menu, setMenu] = useState<{ x: number; y: number; items: Item[] } | null>(null), [dialog, setDialog] = useState<Dialog | null>(null)
-  const [over, setOver] = useState(''), [sending, setSending] = useState<{ name: string; part: number; left: number; waiting: boolean } | null>(null)
+  const [over, setOver] = useState(''), [sending, setSending] = useState<{ name: string; left: number; waiting: boolean } | null>(null), bar = useRef<HTMLElement>(null)
   const box = useRef<HTMLDivElement>(null), [scroll, setScroll] = useState(0), [height, setHeight] = useState(600), hover = useRef(0), [only, setOnly] = useState('all'), line = useRef<{ up: Up; to: Place; o: IndexOpts }[]>([]), halt = useRef<AbortController | null>(null)
   const some = only !== 'all', tops = useMemo(() => !tree ? [] : some ? build({ ...tree, roots: tree.roots.map(r => ({ ...r, dirs: [] })) }, videos.filter(SHOW[only][1]), view.sort).filter(t => t.ids.length) : build(tree, videos, view.sort), [tree, videos, view.sort, only])
   const open = useMemo(() => new Set(openList ?? tops.filter(t => t.ids.length || t.children.length).map(t => t.key)), [openList, tops])
@@ -109,7 +109,11 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
     let sent = 0, smaller = false
     const had: string[] = []
     for (let x; !signal.aborted && (x = line.current.shift());) {
-      const { file } = x.up, tell = (part: number, waiting: boolean) => setSending({ name: file.name, part, waiting, left: line.current.length + 1 })
+      const { file } = x.up, tell = (part: number, waiting: boolean) => {  // many times a second, so the bar is moved without drawing the panel again
+        const left = line.current.length + 1
+        setSending(s => s && s.name === file.name && s.left === left && s.waiting === waiting ? s : { name: file.name, waiting, left })
+        if (bar.current) bar.current.style.width = `${part * 100}%`
+      }
       tell(0, false)
       try { const r = await uploadFile(file, x.to.path, x.o, tell, x.to.root, signal); if (r.have) had.push(r.have.name); else { sent++; smaller ||= !x.to.root && x.o.compress } } catch (e) { if (!signal.aborted) toast(`${file.name}: ${errorText(e)}`, true) }
       await fresh().catch(() => {})
@@ -241,9 +245,9 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
       {only === 'all' && filter && !list.length && <p className="empty">No files match this filter.</p>}
       {!filter && !videos.length && <p className="empty">No videos yet. Drop files or folders here, or select Upload.</p>}
     </div>
-    {(running.length > 0 || sending || broken.length > 0) && <div className="files-tasks">{sending && <div><span className="row"><span className="name">{sending.waiting ? 'Waiting for connection: ' : 'Uploading '}{sending.name}{sending.left > 1 && `, ${sending.left - 1} more queued`}</span><button className="link" onClick={() => halt.current?.abort()}>Stop</button></span><div className="meter"><i style={{ width: `${sending.part * 100}%` }} /></div></div>}
+    {(running.length > 0 || sending || broken.length > 0) && <div className="files-tasks">{sending && <div><span className="row"><span className="name" title={sending.name}>{sending.waiting ? 'Waiting for connection: ' : 'Uploading '}{sending.name}{sending.left > 1 && `, ${sending.left - 1} more queued`}</span><button className="link" onClick={() => halt.current?.abort()}>Stop</button></span><div className="meter"><i ref={bar} style={{ width: 0 }} /></div></div>}
       {broken.map(b => <div key={b.id}><span className="row"><span className="name" title={b.name}>{Math.floor(100 * b.at / b.size)}% of {b.name}</span><button className="link" onClick={() => act(() => api('DELETE', `/uploads/${b.id}`), 'Discarded')}>Discard</button></span><small>Upload incomplete. Select the same file again to resume.</small></div>)}
-      {running.map(t => <div key={t.id}><span className="row"><span className="name">{t.label}</span>{t.total > 0 && <button className="link" onClick={() => attempt(() => api('POST', `/tasks/${t.id}/stop`))}>Stop</button>}</span>{t.total > 0 && <div className="meter" title={`${bytes(t.done)} of ${bytes(t.total)}`}><i style={{ width: `${100 * t.done / t.total}%` }} /></div>}</div>)}</div>}
+      {running.map(t => <div key={t.id}><span className="row"><span className="name" title={t.label}>{t.label}</span>{t.total > 0 && <button className="link" onClick={() => attempt(() => api('POST', `/tasks/${t.id}/stop`))}>Stop</button>}</span>{t.total > 0 && <div className="meter" title={`${bytes(t.done)} of ${bytes(t.total)}`}><i style={{ width: `${100 * t.done / t.total}%` }} /></div>}</div>)}</div>}
     {chosen.length > 0 && <div className="files-acts" role="group" aria-label="Actions for the selected files"><span className="name">{solo ? picked.length === 1 ? bytes(solo.size) : `${plural(picked.length, 'video')}, ${bytes(solo.size)}` : `${chosen.length} selected, ${bytes(videosOf(picked).reduce((s, v) => s + v.size, 0))}`}</span>
       {solo?.video && <><button onClick={() => watch(solo.video!.id)}>Watch</button><button onClick={() => details(solo.video!.id)}>Details</button></>}<button disabled={!picked.length} onClick={() => download(videosOf(picked))}>Download</button><button aria-label="More for the selected files" onClick={e => below(e, items(chosen[0]))}>More</button></div>}
     <div className="files-acts"><span>{plural(videos.length, 'video')}, {bytes(me.stats.bytes)}</span><button className="primary" onClick={() => choose(upTo)}>Upload</button></div>

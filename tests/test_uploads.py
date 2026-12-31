@@ -201,15 +201,20 @@ def test_a_neighbouring_picture_at_a_cut_is_no_reason_to_keep_the_original(monke
     info = dict(duration=100, fps=25, size=100, audio=[], subs=[])
     new = dict(info, size=50)
     cut = np.linspace(0.03, 0.97, 24)[5] * 100
-    picture = np.eye(2)
+    picture = np.eye(3)[:, :2]  # the third is no picture at all
 
-    def check(copy):
-        monkeypatch.setattr(worker, "_embed_at", lambda path, ts, info: np.array([picture[copy(t) if path == "copy" else int(t >= cut)] for t in ts]))
+    def check(copy, original=lambda t: int(t >= cut)):
+        monkeypatch.setattr(worker, "_embed_at", lambda path, ts, info: np.array([picture[(copy if path == "copy" else original)(t)] for t in ts]))
         return worker._why_keep("original", "copy", info, new)
 
     assert check(lambda t: int(t >= cut + 0.02)) is None  # the copy is one picture late
     assert "similarity 0.00" in check(lambda t: int(t >= cut + 0.06))  # further off than that
     assert "similarity 0.00" in check(lambda t: int(t >= cut and abs(t - cut) > 1))  # that moment is damaged
+    ends = lambda t: 2 if t > 95 else int(t >= cut)  # noqa: E731
+    assert check(ends, ends) is None  # subtitles go on after the last picture
+    assert "similarity 0.00" in check(ends)  # the copy ends early
+    with pytest.raises(RuntimeError, match="Too few"):
+        check(lambda t: 2, lambda t: 2)
 
 
 def test_no_picture_is_dropped_when_the_file_gives_its_rate_wrongly(tmp_path):
@@ -226,6 +231,14 @@ def test_no_picture_is_dropped_when_the_file_gives_its_rate_wrongly(tmp_path):
     count = lambda p: subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts", "-of", "csv=p=0", str(p)],  # noqa: E731
                                      capture_output=True, text=True, check=True).stdout.count("\n")
     assert count(src) == count(made) == 480
+
+
+def test_no_picture_after_the_end_is_not_an_error(tmp_path):
+    src = tmp_path / "short.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=2", "-c:v", "libx264", str(src)], check=True)
+    got = worker._embed_at(src, [1, 5], media.probe(src))
+    assert got[0].any() and not got[1].any()
+    assert not worker._embed_at(src, [5], media.probe(src)).any()
 
 
 def test_lossless_sound_becomes_opus(tmp_path):

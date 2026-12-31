@@ -73,6 +73,10 @@ def _why_keep(src, tmp, info, new):
         return "Already efficiently encoded; original kept"
     ts = np.linspace(0.03, 0.97, 24) * info["duration"]
     was = _embed_at(src, ts, info)
+    there = was.any(1)  # subtitles or sound can go on after the last picture
+    if there.sum() < len(ts) / 2:
+        raise RuntimeError("Too few pictures of the original could be read to check the copy")
+    ts, was = ts[there], was[there]
     sim = (was * _embed_at(tmp, ts, info)).sum(1)
     # A time rounded differently gives the neighbouring picture of the copy. At a cut that is another shot, so low ones are looked at
     # again up to one picture either side; the half steps are for a flash of a single picture, which whole ones can jump over
@@ -106,13 +110,18 @@ def compress(path, info, quality, progress, cancelled, into=None, fast=True):
 
 
 def _embed_at(path, ts, info):
+    """What the search model sees at each time; zeros where the file has no picture."""
     out = []
     for t in ts:
         raw = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", *media.SAFE, "-i", str(path), "-map", "0:v:0",
                               "-frames:v", "1", "-vf", hw.CPU_CHAIN, "-f", "rawvideo", "pipe:1"],
                              capture_output=True, check=True).stdout
         out.append(np.frombuffer(raw, np.uint8))
-    return models.embed_images(out, media.SIZE, info)
+    has = np.array([len(x) > 0 for x in out])
+    seen = models.embed_images([x for x in out if len(x)], media.SIZE, info) if has.any() else np.zeros((0, 1), np.float32)
+    all_ = np.zeros((len(out), seen.shape[1]), np.float32)
+    all_[has] = seen
+    return all_
 
 
 def _work():

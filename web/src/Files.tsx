@@ -208,18 +208,19 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
     if (mine) { const what: Place[] = JSON.parse(mine); if (!what.every(w => w.root === p.root && parentOf(w.path) === p.path)) move(what, p) } else if (e.dataTransfer.files.length) dropped(e.dataTransfer).then(l => send(l, p), x => toast(errorText(x), true))
   }
 
-  const adding: Item[] = [['Upload…', () => choose(current && current.root.online && !current.root.read_only ? folderOf(current) : { root: 0, path: '' })], ...(me.admin ? [['Server folder (administrators only)…', () => setDialog({ kind: 'folder' })] as Item] : []),
+  const adding: Item[] = [...(me.admin ? [['Server folder (administrators only)…', () => setDialog({ kind: 'folder' })] as Item] : []),
     ['Network or cloud storage…', () => setDialog({ kind: 'connections' })], null, ['New folder', () => newFolder(current && current.root.online && !current.root.read_only ? folderOf(current) : { root: 0, path: '' })], null, ['Trash…', () => setDialog({ kind: 'trash' })]]
   const looks: Item[] = [...Object.entries(SHOW).map(([k, [t]]): Item => [mark(only === k) + t, () => { setOnly(k); setMarked(new Set()) }]), null, ...([['name', 'Name'], ['added', 'Date added, newest first'], ['length', 'Duration, longest first'], ['size', 'File size, largest first']] as const).map(([k, t]): Item => [mark(view.sort === k) + t, () => setView({ ...view, sort: k })]), null,
     [mark(view.names === 'tidy') + 'Clean up file names', () => setView({ ...view, names: view.names === 'tidy' ? 'full' : 'tidy' })], [mark(view.pictures) + 'Thumbnails', () => setView({ ...view, pictures: !view.pictures })], [mark(view.details) + 'Durations and counts', () => setView({ ...view, details: !view.details })]]
-  const picked = [...new Set(chosen.flatMap(n => n.ids))], solo = chosen.length === 1 ? chosen[0] : undefined, upTo: Place = current && current.root.online && !current.root.read_only && solo ? folderOf(solo) : { root: 0, path: '' }
+  const picked = [...new Set(chosen.flatMap(n => n.ids))], solo = chosen.length === 1 ? chosen[0] : undefined, upTo: Place = solo && solo.root.online && !solo.root.read_only ? folderOf(solo) : { root: 0, path: '' }
   const nameOf = (p: Place) => [tree?.roots.find(r => r.id === p.root)?.name, ...p.path.split('/')].filter(Boolean).join(' / ')
+  const upName = upTo.path ? view.names === 'tidy' ? tidy(upTo.path.split('/').at(-1)!) : upTo.path.split('/').at(-1)! : nameOf(upTo)
   const films = list.filter(n => n.kind === 'video').map(n => n.video!), shown = dialog && 'id' in dialog ? videos.find(v => v.id === dialog.id) : undefined, spot = films.findIndex(v => v.id === shown?.id)
   if (!tree) return <aside className="tree-box"><p className="empty">Loading</p></aside>
   const from = Math.max(0, Math.floor(scroll / H) - 8), rows = list.slice(from, from + Math.ceil(height / H) + 16), running = tree.tasks.filter(t => t.status === 'running'), broken = sending ? [] : tree.unfinished
   return <aside className="tree-box" aria-label="Files">
     <div className="files-bar"><input type="search" aria-label="Filter files" placeholder="Filter files" value={filter} onChange={e => { setFilter(e.target.value); if (box.current) box.current.scrollTop = 0 }} />
-      <button className="tool" aria-label="Add" title="Add videos or folders" onClick={e => below(e, adding)}><Icon name="add" /></button>
+      <button className="tool" aria-label="Add" title="Add folders or storage, open the trash" onClick={e => below(e, adding)}><Icon name="add" /></button>
       <button className="tool" aria-label="View" title="Sorting and display options" onClick={e => below(e, looks)}><Icon name="view" /></button>
       <button className="tool" aria-label={open.size ? 'Collapse all folders' : 'Expand all folders'} title={open.size ? 'Collapse all folders' : 'Expand all folders'} onClick={() => setOpenList(open.size ? [] : [...all.values()].filter(n => n.kind !== 'video').map(n => n.key))}><Icon name="fold" /></button>
       <button className="tool" aria-label="Rescan for changes" title="Detect files that were added, moved or removed outside Kirinuki" onClick={() => scan(tree.roots.filter(r => r.online).map(r => r.id))}><Icon name="refresh" /></button></div>
@@ -250,7 +251,7 @@ export function Files({ videos, me, editor, tree, load, reload, ticked, setTicke
       {running.map(t => <div key={t.id}><span className="row"><span className="name" title={t.label}>{t.label}</span>{t.total > 0 && <button className="link" onClick={() => attempt(() => api('POST', `/tasks/${t.id}/stop`))}>Stop</button>}</span>{t.total > 0 && <div className="meter" title={`${bytes(t.done)} of ${bytes(t.total)}`}><i style={{ width: `${100 * t.done / t.total}%` }} /></div>}</div>)}</div>}
     {chosen.length > 0 && <div className="files-acts" role="group" aria-label="Actions for the selected files"><span className="name">{solo ? picked.length === 1 ? bytes(solo.size) : `${plural(picked.length, 'video')}, ${bytes(solo.size)}` : `${chosen.length} selected, ${bytes(videosOf(picked).reduce((s, v) => s + v.size, 0))}`}</span>
       {solo?.video && <><button onClick={() => watch(solo.video!.id)}>Watch</button><button onClick={() => details(solo.video!.id)}>Details</button></>}<button disabled={!picked.length} onClick={() => download(videosOf(picked))}>Download</button><button aria-label="More for the selected files" onClick={e => below(e, items(chosen[0]))}>More</button></div>}
-    <div className="files-acts"><span>{plural(videos.length, 'video')}, {bytes(me.stats.bytes)}</span><button className="primary" onClick={() => choose(upTo)}>Upload</button></div>
+    <div className="files-acts"><span>{plural(videos.length, 'video')}, {bytes(me.stats.bytes)}</span><button className="primary name" title={`Upload to ${nameOf(upTo)}`} onClick={() => choose(upTo)}>Upload to {upName}</button></div>
     {menu && <Menu {...menu} close={() => setMenu(null)} />}
     {dialog?.kind === 'folder' && <AddFolder me={me} connection={dialog.connection} close={() => setDialog(null)} done={fresh} />}
     {dialog?.kind === 'connections' && <ConnectionsDialog me={me} close={() => setDialog(null)} pick={connection => setDialog({ kind: 'folder', connection })} />}
